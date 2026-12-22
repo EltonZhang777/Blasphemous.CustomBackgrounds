@@ -1,0 +1,67 @@
+name: Release
+
+# Only tag pushes enter this workflow. Every tag is inspected, and malformed
+# or non-qualifying tags fail before restore, build, pack, or GitHub changes.
+on:
+  push:
+    tags:
+      - "**"
+
+permissions:
+  contents: read
+
+# Serialize runs for the same literal tag without cancelling an in-flight
+# draft update. This cannot lock out a maintainer editing the release by hand.
+concurrency:
+  group: release-drafts-${{ github.ref_name }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  release:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Validate release tag and freshly fetched ancestry
+        id: resolve
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & "$env:GITHUB_WORKSPACE/scripts/ci-release/Resolve-ReleaseTag.ps1" -RepositoryRoot $env:GITHUB_WORKSPACE
+
+      - name: Build, test, and pack Release artifacts
+        env:
+          RELEASE_VERSION: ${{ steps.resolve.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & "$env:GITHUB_WORKSPACE/scripts/ci-release/Build-ReleaseArtifacts.ps1" `
+            -RepositoryRoot $env:GITHUB_WORKSPACE `
+            -Version $env:RELEASE_VERSION
+
+      - name: Prepare GitHub draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_VERSION: ${{ steps.resolve.outputs.version }}
+          RELEASE_TITLE: ${{ steps.resolve.outputs.title }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & "$env:GITHUB_WORKSPACE/scripts/ci-release/Prepare-DraftRelease.ps1" `
+            -ModPackageDirectory (Join-Path $env:GITHUB_WORKSPACE 'publish') `
+            -NuGetDirectory (Join-Path $env:GITHUB_WORKSPACE 'artifacts/release/nuget')
