@@ -25,36 +25,6 @@
     <PackageReference Include="Blasphemous.ModdingAPI" Version="2.4.1" />
   </ItemGroup>
 
-  <Target Name="Development" AfterTargets="PostBuildEvent">
-
-    <!-- Get dev and export folders -->
-    <PropertyGroup>
-      <DevFolder>C:\Program Files (x86)\Steam\steamapps\common\Blasphemous\Modding\</DevFolder>
-      <ExportFolder>$(SolutionDir)\publish\$(TargetName)</ExportFolder>
-    </PropertyGroup>
-    
-    <!-- Get plugin & resources -->
-    <ItemGroup>
-      <PluginDll Include="$(TargetPath)" />
-      <Resources Include="$(SolutionDir)\resources\**\*.*" />
-    </ItemGroup>
-    
-    <!-- Clear export folder -->
-    <RemoveDir Directories="$(ExportFolder)" />
-    
-    <!-- Copy plugin & resources to dev folder -->
-    <Copy SourceFiles="@(Resources)" DestinationFolder="$(ExportFolder)\%(RecursiveDir)" SkipUnchangedFiles="true" />
-    <Copy SourceFiles="@(PluginDll)" DestinationFolder="$(ExportFolder)\plugins" SkipUnchangedFiles="true" />
-    
-    <!-- Copy plugin & resources to export folder -->
-    <Copy SourceFiles="@(Resources)" DestinationFolder="$(DevFolder)\%(RecursiveDir)" SkipUnchangedFiles="true" />
-    <Copy SourceFiles="@(PluginDll)" DestinationFolder="$(DevFolder)\plugins" SkipUnchangedFiles="true" />
-    
-    <!-- Zip export folder -->
-    <ZipDirectory SourceDirectory="$(ExportFolder)" DestinationFile="$(ExportFolder)\..\$(TargetName).zip" Overwrite="true" />
-
-  </Target>
-
   <Target Name="AddGeneratedFile" BeforeTargets="BeforeCompile;CoreCompile" Inputs="$(MSBuildAllProjects)" Outputs="$(IntermediateOutputPath)GeneratedFile.cs">
 
     <!-- Create ModInfo class from relevant data -->
@@ -74,5 +44,6 @@
 
   </Target>
   
+  <Import Project="Packaging.targets" />
 </Project>
 

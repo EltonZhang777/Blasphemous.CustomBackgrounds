@@ -1,0 +1,80 @@
+<Project>
+
+  <!-- The repository root is the parent of this nested project. -->
+  <PropertyGroup>
+    <ModPackageRoot>$(MSBuildProjectDirectory)\..\publish</ModPackageRoot>
+    <ModPackageDirectory>$(ModPackageRoot)\$(TargetName)\</ModPackageDirectory>
+    <ModPackageArchive>$(ModPackageRoot)\$(TargetName).zip</ModPackageArchive>
+    <ModRuntimeResourcesRoot>$(MSBuildProjectDirectory)\..\resources\</ModRuntimeResourcesRoot>
+    <DeployToGame Condition="'$(DeployToGame)' == ''">false</DeployToGame>
+  </PropertyGroup>
+
+  <!-- Build both distributable formats from a fresh, private staging directory. -->
+  <Target Name="_StageModPackage">
+    <PropertyGroup>
+      <ModPackageStagingDirectory>$(IntermediateOutputPath)mod-package\</ModPackageStagingDirectory>
+    </PropertyGroup>
+
+    <ItemGroup>
+      <_ModPackagePlugin Include="$(TargetPath)" />
+      <!-- Explicit manifest of the checked-in runtime resources; untracked or generated files never enter the package. -->
+      <_ModRuntimeResource Include="data\Custom Backgrounds\git_gud.png" />
+      <_ModRuntimeResource Include="data\Custom Backgrounds\test_animation.png" />
+      <_ModRuntimeResource Include="data\Custom Backgrounds\test_background_animated.json" />
+      <_ModRuntimeResource Include="data\Custom Backgrounds\test_background_static.json" />
+      <_ModRuntimeResource Include="data\Custom Backgrounds\test_death.json" />
+      <_ModRuntimeResource Include="data\Custom Backgrounds\test_death_demake.json" />
+      <_ModRuntimeResource Include="data\Custom Backgrounds\test_loading.json" />
+      <_ModRuntimeResource Include="data\Custom Backgrounds\test_minigame_intro.json" />
+      <_ModRuntimeResource Include="data\Custom Backgrounds\test_minigame_intro.png" />
+      <_ModRuntimeResource Include="data\Custom Backgrounds\test_mod_map_mark.json" />
+      <_ModRuntimeResource Include="data\Custom Backgrounds\test_mod_map_mark.png" />
+      <_ModRuntimeResource Include="data\Custom Backgrounds\test_static.png" />
+      <_ModRuntimeResource Include="data\Custom Backgrounds\test_victory_final_boss.json" />
+      <_ModRuntimeResource Include="data\Custom Backgrounds\test_victory_final_boss.png" />
+      <_ModRuntimeResource Include="data\Custom Backgrounds\test_victory_regular_boss.json" />
+      <_ModRuntimeResource Include="data\Custom Backgrounds\test_victory_regular_boss.png" />
+      <_ModRuntimeResource Include="localization\Custom Backgrounds.txt" />
+    </ItemGroup>
+
+    <RemoveDir Directories="$(ModPackageStagingDirectory)" />
+    <Copy SourceFiles="@(_ModPackagePlugin)" DestinationFolder="$(ModPackageStagingDirectory)plugins" />
+    <Copy
+      SourceFiles="@(_ModRuntimeResource->'$(ModRuntimeResourcesRoot)%(Identity)')"
+      DestinationFiles="@(_ModRuntimeResource->'$(ModPackageStagingDirectory)%(Identity)')" />
+  </Target>
+
+  <Target Name="_PublishModPackage" DependsOnTargets="_StageModPackage">
+    <ItemGroup>
+      <_ModStagedPackageFile Include="$(ModPackageStagingDirectory)**\*.*" />
+    </ItemGroup>
+
+    <RemoveDir Directories="$(ModPackageDirectory)" />
+    <Copy SourceFiles="@(_ModStagedPackageFile)" DestinationFolder="$(ModPackageDirectory)%(RecursiveDir)" />
+    <ZipDirectory SourceDirectory="$(ModPackageStagingDirectory)" DestinationFile="$(ModPackageArchive)" Overwrite="true" />
+  </Target>
+
+  <Target Name="PackageMod" AfterTargets="Build" DependsOnTargets="_PublishModPackage" />
+
+  <!-- Deployment is a separate, explicitly enabled operation. -->
+  <Target Name="_DeployModPackage" DependsOnTargets="_PublishModPackage">
+    <Error
+      Condition="!$([System.IO.Directory]::Exists('$(DevFolder)'))"
+      Text="DeployToGame is enabled, but DevFolder must name an existing directory. No deployment was attempted. DevFolder='$(DevFolder)'." />
+
+    <PropertyGroup>
+      <_ModDeploymentRoot>$([MSBuild]::EnsureTrailingSlash('$(DevFolder)'))</_ModDeploymentRoot>
+    </PropertyGroup>
+
+    <ItemGroup>
+      <_ModDeploymentFile Include="@(_ModStagedPackageFile)">
+        <Destination>$(_ModDeploymentRoot)%(RecursiveDir)%(Filename)%(Extension)</Destination>
+      </_ModDeploymentFile>
+    </ItemGroup>
+
+    <Copy SourceFiles="@(_ModDeploymentFile)" DestinationFiles="@(_ModDeploymentFile->'%(Destination)')" />
+  </Target>
+
+  <Target Name="DeployMod" AfterTargets="PackageMod" DependsOnTargets="_DeployModPackage" Condition="'$(DeployToGame)' == 'true'" />
+
+</Project>
