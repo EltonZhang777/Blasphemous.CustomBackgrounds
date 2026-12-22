@@ -273,6 +273,7 @@ function Select-ReleaseArtifacts {
     [pscustomobject] @{
         PSTypeName             = 'Blasphemous.CustomBackgrounds.ReleaseArtifacts'
         Version                = $identity.Version
+        NuGetPackageId         = $packageId
         NuGetNormalizedVersion = $normalizedVersion
         ModZipPath             = $modZip.FullName
         NuGetPackagePath       = $package.FullName
@@ -604,4 +605,142 @@ function Invoke-DraftRelease {
     else {
         Write-Output "Updated draft GitHub release for literal tag '$Tag' with the fresh '$modAssetName'. Existing title, notes, prerelease flag ($oldPrerelease), and other assets were preserved."
     }
+}
+
+function Get-NuGetFlatContainerIndexUri {
+    [CmdletBinding()]
+    [OutputType([uri])]
+    param(
+        [Parameter(Mandatory)]
+        [string] $PackageId,
+
+        [string] $FlatContainerBaseUri = 'https://api.nuget.org/v3-flatcontainer'
+    )
+
+    if ($PackageId -cnotmatch '\A[A-Za-z0-9]+(?:[._-][A-Za-z0-9]+)*\z') {
+        throw "NuGet package id '$PackageId' is not a valid flat-container path segment."
+    }
+
+    $baseUri = $null
+    if (-not [uri]::TryCreate($FlatContainerBaseUri, [System.UriKind]::Absolute, [ref] $baseUri)) {
+        throw "NuGet flat-container base URI '$FlatContainerBaseUri' is not an absolute URI."
+    }
+    $isAllowedTransport = $baseUri.Scheme -eq 'https' -or ($baseUri.Scheme -eq 'http' -and $baseUri.IsLoopback)
+    if (-not $isAllowedTransport -or -not [string]::IsNullOrEmpty($baseUri.UserInfo) -or
+        -not [string]::IsNullOrEmpty($baseUri.Query) -or -not [string]::IsNullOrEmpty($baseUri.Fragment)) {
+        throw "NuGet flat-container base URI must use HTTPS, except for loopback test servers, and must not carry credentials, a query, or a fragment."
+    }
+
+    # Flat-container package paths always use the lowercased package id. The
+    # version list itself is the authority for normalized package identities.
+    $lowerPackageId = $PackageId.ToLowerInvariant()
+    $trimmedBaseUri = $baseUri.AbsoluteUri.TrimEnd('/')
+    return [uri] "$trimmedBaseUri/$lowerPackageId/index.json"
+}
+
+function ConvertFrom-NuGetFlatContainerIndexResponse {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)]
+        [string] $PackageId,
+
+        [Parameter(Mandatory)]
+        [string] $NormalizedVersion,
+
+        [Parameter(Mandatory)]
+        [int] $StatusCode,
+
+        [AllowNull()]
+        [AllowEmptyString()]
+        [string] $Content = ''
+    )
+
+    $result = [ordered] @{
+        PSTypeName        = 'Blasphemous.CustomBackgrounds.NuGetVersionAvailability'
+        PackageId         = $PackageId
+        NormalizedVersion = $NormalizedVersion
+        StatusCode        = $StatusCode
+        Availability      = $null
+        Reason            = $null
+    }
+
+    if ($StatusCode -eq 404) {
+        # No package has been published under this id yet, so the normalized
+        # version is absent rather than occupied.
+        $result.Availability = 'Available'
+        $result.Reason = 'PackageIndexNotFound'
+        return [pscustomobject] $result
+    }
+    if ($StatusCode -ne 200) {
+        throw "NuGet flat-container index query for package '$PackageId' version '$NormalizedVersion' returned HTTP $StatusCode. Publication state is unknown, so this is a failure rather than an occupied-version skip."
+    }
+
+    try {
+        $index = ConvertFrom-Json -InputObject $Content -ErrorAction Stop
+    }
+    catch {
+        throw "NuGet flat-container index response for '$PackageId' is not valid JSON: $($_.Exception.Message)"
+    }
+    if ($null -eq $index -or $index -isnot [pscustomobject]) {
+        throw "NuGet flat-container index response for '$PackageId' is not a JSON object."
+    }
+    $versionsProperty = $index.PSObject.Properties['versions']
+    if ($null -eq $versionsProperty) {
+        throw "NuGet flat-container index response for '$PackageId' is missing the 'versions' property."
+    }
+    $versions = $versionsProperty.Value
+    if ($versions -isnot [System.Array]) {
+        throw "NuGet flat-container index response for '$PackageId' has a non-array 'versions' property."
+    }
+
+    $isListed = $false
+    foreach ($listedVersion in $versions) {
+        if ($listedVersion -isnot [string] -or [string]::IsNullOrWhiteSpace($listedVersion)) {
+            throw "NuGet flat-container index response for '$PackageId' contains a non-string or empty version entry."
+        }
+        if ([string]::Equals($listedVersion, $NormalizedVersion, [System.StringComparison]::OrdinalIgnoreCase)) {
+            $isListed = $true
+        }
+    }
+
+    # Occupancy is an identity fact only. The published bytes, authors, and
+    # build provenance are deliberately not inferred or compared here.
+    $result.Availability = if ($isListed) { 'Occupied' } else { 'Available' }
+    $result.Reason = if ($isListed) { 'VersionListed' } else { 'VersionNotListed' }
+    return [pscustomobject] $result
+}
+
+function Get-NuGetVersionAvailability {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)]
+        [string] $PackageId,
+
+        [Parameter(Mandatory)]
+        [string] $NormalizedVersion,
+
+        [string] $FlatContainerBaseUri = 'https://api.nuget.org/v3-flatcontainer'
+    )
+
+    $indexUri = Get-NuGetFlatContainerIndexUri -PackageId $PackageId -FlatContainerBaseUri $FlatContainerBaseUri
+    try {
+        $response = Invoke-WebRequest `
+            -Uri $indexUri `
+            -Method Get `
+            -Headers @{ Accept = 'application/json' } `
+            -SkipHttpErrorCheck `
+            -TimeoutSec 30 `
+            -ErrorAction Stop
+    }
+    catch {
+        throw "Could not query NuGet flat-container package index '$indexUri' for package '$PackageId' version '$NormalizedVersion': $($_.Exception.Message) Publication state is unknown, so this is a failure rather than a skip."
+    }
+
+    return ConvertFrom-NuGetFlatContainerIndexResponse `
+        -PackageId $PackageId `
+        -NormalizedVersion $NormalizedVersion `
+        -StatusCode ([int] $response.StatusCode) `
+        -Content ([string] $response.Content)
 }

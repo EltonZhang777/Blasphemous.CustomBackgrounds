@@ -63,7 +63,8 @@ Invoke-DotNetReleaseStep -Label 'test (Release, no build)' -Arguments (@(
 ) + $common)
 
 # Explicit packing is the only NuGet package producer for a release. The
-# package stays local for this slice and is never attached to GitHub.
+# fresh package stays local until optional OIDC publication after the draft;
+# it is never attached to GitHub.
 [System.IO.Directory]::CreateDirectory($nugetDirectory) | Out-Null
 Invoke-DotNetReleaseStep -Label 'pack (Release, explicit tag-derived NuGet version)' -Arguments (@(
     'pack', $modProject,
@@ -82,4 +83,4 @@ $artifacts = Select-ReleaseArtifacts `
     -NuGetDirectory $nugetDirectory `
     -ExpectedVersion $Version
 Write-Output "Packed Mod ZIP: $($artifacts.ModZipPath)"
-Write-Output "Packed NuGet package (local only): $($artifacts.NuGetPackagePath)"
+Write-Output "Packed fresh NuGet package for publication checks: $($artifacts.NuGetPackagePath)"

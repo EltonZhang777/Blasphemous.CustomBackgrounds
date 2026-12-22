@@ -2,6 +2,8 @@ name: Release
 
 # Only tag pushes enter this workflow. Every tag is inspected, and malformed
 # or non-qualifying tags fail before restore, build, pack, or GitHub changes.
+# Publishing stays in one job so the tested, freshly packed package is the
+# exact package considered for optional NuGet publication after the draft.
 on:
   push:
     tags:
@@ -23,8 +25,11 @@ defaults:
 jobs:
   release:
     runs-on: windows-latest
+    # The workflow default stays read-only. Only this job may update release
+    # contents or mint the short-lived OIDC credential used by NuGet/login.
     permissions:
       contents: write
+      id-token: write
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
@@ -65,3 +70,36 @@ jobs:
           & "$env:GITHUB_WORKSPACE/scripts/ci-release/Prepare-DraftRelease.ps1" `
             -ModPackageDirectory (Join-Path $env:GITHUB_WORKSPACE 'publish') `
             -NuGetDirectory (Join-Path $env:GITHUB_WORKSPACE 'artifacts/release/nuget')
+
+      - name: Check NuGet configuration and package availability
+        id: nuget
+        env:
+          NUGET_USERNAME: ${{ secrets.NUGET_USERNAME }}
+          RELEASE_VERSION: ${{ steps.resolve.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & "$env:GITHUB_WORKSPACE/scripts/ci-release/Publish-NuGetPackage.ps1" `
+            -Stage Check `
+            -ModPackageDirectory (Join-Path $env:GITHUB_WORKSPACE 'publish') `
+            -NuGetDirectory (Join-Path $env:GITHUB_WORKSPACE 'artifacts/release/nuget') `
+            -Version $env:RELEASE_VERSION
+
+      - name: Log in to NuGet with GitHub OIDC
+        id: login
+        if: steps.nuget.outputs.publish == 'true'
+        uses: NuGet/login@v1
+        with:
+          user: ${{ secrets.NUGET_USERNAME }}
+
+      - name: Publish NuGet package to nuget.org
+        if: steps.nuget.outputs.publish == 'true'
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+          RELEASE_VERSION: ${{ steps.resolve.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & "$env:GITHUB_WORKSPACE/scripts/ci-release/Publish-NuGetPackage.ps1" `
+            -Stage Push `
+            -ModPackageDirectory (Join-Path $env:GITHUB_WORKSPACE 'publish') `
+            -NuGetDirectory (Join-Path $env:GITHUB_WORKSPACE 'artifacts/release/nuget') `
+            -Version $env:RELEASE_VERSION
