@@ -1,87 +1,89 @@
 # Blasphemous.CustomBackgrounds
 
-Custom Backgrounds is a nested `net35` Blasphemous Mod project with a small, tag-driven maintenance baseline: self-contained packaging, explicit opt-in game deployment, an empty `net48` xUnit test host, read-only validation workflows, draft GitHub releases, optional NuGet trusted publishing, and optional Discord release notifications.
+Custom Backgrounds is a nested `net35` Blasphemous Mod with self-contained packaging, explicit opt-in game deployment, an intentionally empty `net48` xUnit host, and GitHub Actions for validation, tag-driven draft releases, optional NuGet trusted publishing, and optional Discord notifications.
 
-This README describes the implemented behavior in this repository. For the decisions behind it, see the [migration ADR](docs/adr/0001-template-baseline-migration-boundaries.md). For the criteria-to-evidence map and the exact tested commit, see the [acceptance matrix](docs/verification/acceptance-matrix.md).
+The repository retains its nested product layout and identity while aligning its CI and editor settings with the reviewed [Blasphemous.LevelFrameworkExtended PR #135](https://github.com/EltonZhang777/Blasphemous.LevelFrameworkExtended/pull/135/changes). This README describes the behavior in this repository. For the migration boundaries and the later CI alignment, see the [ADR](docs/adr/0001-template-baseline-migration-boundaries.md). For local commands, exact snapshots, and unexecuted operations, see the [verification matrix](docs/verification/acceptance-matrix.md).
 
 ## Prerequisites
 
-- Windows with the .NET 10 SDK (`10.0.x`; local verification used SDK `10.0.401`). The existing Mod still targets `net35`, and the adjacent test host targets `net48`; the installed SDK drives restore, build, test, format, and pack.
-- PowerShell for the repository scripts. Use PowerShell 7 (`pwsh`) as on the Windows GitHub runners; the commands below work from a repository-root prompt.
-- Git for status checks, CRLF discovery, archive copies, and the release ancestry check.
-- No game installation is required to build, test, or package. The `net48` reference assemblies are supplied by the pinned NuGet package in the test project.
+- Windows with the .NET 10 SDK (`10.0.x`; local verification used SDK `10.0.401`). The Mod still targets `net35`, the adjacent test host targets `net48`, and the installed SDK drives restore, build, test, format, and pack.
+- PowerShell 7 (`pwsh`) for local scripts and the Windows GitHub runners. The commands below run from a repository-root PowerShell prompt.
+- Git for source status, CRLF discovery, and release ancestry checks.
+- No game installation is needed to restore, build, test, or package. The test project supplies its `net48` reference assemblies through a pinned NuGet package.
+- No local `jq` or `curl` installation is needed. Those tools are used only by the hosted Discord workflow on `ubuntu-latest`.
 
 ## Retained layout and identity
-
-The migration keeps the existing nested Mod project in place rather than flattening the repository:
 
 ```text
 Blasphemous.CustomBackgrounds.sln
 Blasphemous.CustomBackgrounds/                  nested net35 Mod project
   Blasphemous.CustomBackgrounds.csproj
-  Packaging.targets                              shared packaging and opt-in deployment
+  Packaging.targets                              packaging and opt-in deployment
+  NuGet.Config                                  BepInEx package source
 Blasphemous.CustomBackgrounds.Tests/            adjacent net48 xUnit host (intentionally empty)
 resources/
   data/Custom Backgrounds/                       tracked runtime resources
   localization/Custom Backgrounds.txt
-scripts/check-crlf.ps1
-scripts/ci-release/                              release validation, build, draft, and NuGet helpers
-scripts/ci-notify/Notify-DiscordRelease.ps1
-.github/workflows/                               validation, release, and Discord workflows
+scripts/check-crlf.ps1                           read-only CRLF check
+.github/workflows/
+  build.yml                                      Build
+  validate-pr.yml                                Validate PR
+  release.yml                                    Release
+  discord.yml                                    Discord
+NuGet.Config                                     repository-level BepInEx source
+.editorconfig                                   full upstream template editor policy
 docs/adr/0001-template-baseline-migration-boundaries.md
 docs/verification/acceptance-matrix.md
 ```
 
-The Mod remains `Blasphemous.CustomBackgrounds`, with title/product `Custom Backgrounds`, author/company `NewbieElton`, plugin/assembly output `CustomBackgrounds.dll`, generated Mod ID `Blasphemous.CustomBackgrounds`, and checked-in project version `1.1.0`. Its existing package dependencies, public surface, runtime resources, and `net35` target are preserved. The test project is a sibling of the Mod directory, not a flattened replacement for it.
+The Mod remains `Blasphemous.CustomBackgrounds`, with title/product `Custom Backgrounds`, author/company `NewbieElton`, plugin/assembly output `CustomBackgrounds.dll`, generated Mod ID `Blasphemous.CustomBackgrounds`, and checked-in project version `1.1.0`. Its dependencies, public surface, runtime resources, and `net35` target are preserved. The test project remains a sibling of the Mod directory.
 
 ## Ordinary build, package outputs, and tests
 
 From the repository root:
 
 ```powershell
-dotnet restore .\Blasphemous.CustomBackgrounds.sln --force-evaluate
+dotnet restore .\Blasphemous.CustomBackgrounds.sln
 dotnet build .\Blasphemous.CustomBackgrounds.sln -c Release --no-restore -p:DeployToGame=false
-dotnet test .\Blasphemous.CustomBackgrounds.sln -c Release --no-build --no-restore
+dotnet test .\Blasphemous.CustomBackgrounds.sln -c Release --no-build
 ```
 
-The solution and project entry points both invoke the shared packaging target. A successful ordinary build produces:
+The ordinary build still produces:
 
 | Output | Location | Notes |
 | --- | --- | --- |
-| Expanded Mod package | `publish/CustomBackgrounds/` | Directory containing the plugin and runtime resources at their package-relative paths. |
-| Mod archive | `publish/CustomBackgrounds.zip` | ZIP of those same relative paths; exactly one archive. |
+| Expanded Mod package | `publish/CustomBackgrounds/` | The plugin and tracked runtime resources at package-relative paths. |
+| Mod archive | `publish/CustomBackgrounds.zip` | ZIP of those relative paths; one archive. |
 | Built plugin | `Blasphemous.CustomBackgrounds/bin/Release/CustomBackgrounds.dll` | Also copied into the package as `plugins/CustomBackgrounds.dll`. |
-| Ordinary NuGet side output | `Blasphemous.CustomBackgrounds/bin/Release/Blasphemous.CustomBackgrounds.1.1.0.nupkg` | `GeneratePackageOnBuild` remains enabled for ordinary builds. This is not a GitHub release asset. |
+| Ordinary NuGet side output | `Blasphemous.CustomBackgrounds/bin/Release/Blasphemous.CustomBackgrounds.1.1.0.nupkg` | `GeneratePackageOnBuild` remains enabled for ordinary local builds. This is not a GitHub release asset. |
 
-The expanded package and ZIP each contain exactly **18 files**:
+The expanded package and ZIP each contain exactly 18 files: `plugins/CustomBackgrounds.dll`, `localization/Custom Backgrounds.txt`, and 16 tracked resources under `data/Custom Backgrounds/` (nine JSON files and seven PNG files). The package does not contain examples, intermediates, XML documentation side files, tests, test assemblies, runners, or test-only dependencies. `Blasphemous.CustomBackgrounds/Packaging.targets` lists the runtime resources explicitly; adding a resource requires updating that manifest as well as tracking the file under `resources/`. Packaging restages the expanded output and rebuilds the ZIP, so stale files seeded there do not survive a rebuild.
 
-- `plugins/CustomBackgrounds.dll` (1 file).
-- `localization/Custom Backgrounds.txt` (1 file).
-- Under `data/Custom Backgrounds/` (16 tracked runtime resources): the JSON files `test_background_animated.json`, `test_background_static.json`, `test_death.json`, `test_death_demake.json`, `test_loading.json`, `test_minigame_intro.json`, `test_mod_map_mark.json`, `test_victory_final_boss.json`, and `test_victory_regular_boss.json`; and the PNG files `git_gud.png`, `test_animation.png`, `test_minigame_intro.png`, `test_mod_map_mark.png`, `test_static.png`, `test_victory_final_boss.png`, and `test_victory_regular_boss.png`.
+The ordinary NuGet package is the library package: the Mod DLL and XML documentation under `lib/net35/`, plus NuGet metadata. It does not include the runtime resources or tests.
 
-The package does not include examples, build intermediates, XML documentation side files, tests, test assemblies, xUnit or other runner files, or test-only dependencies. Packaging starts from fresh staging and rebuilds `publish/CustomBackgrounds/` and the ZIP, so seeded stale files in those output locations do not survive a rebuild or enter the archive. Resources are listed explicitly by `_ModRuntimeResource` items in `Blasphemous.CustomBackgrounds/Packaging.targets`; adding a runtime resource requires updating that manifest as well as tracking the file under `resources/`.
-
-The ordinary NuGet package is the Mod library package: it contains the DLL and XML documentation under `lib/net35/` plus NuGet package metadata. It does not contain the Mod runtime resources, test project, test assemblies, runners, or test dependencies.
-
-The adjacent project `Blasphemous.CustomBackgrounds.Tests` targets `net48`, uses xUnit, directly references the real nested Mod project, and is explicitly non-packable. `dotnet test` starts the .NET Framework 4.8 test host and exits successfully with **zero discovered product tests**; the message `No test is available` is expected. The suite is intentionally empty and proves only that restore/build/reference/host startup works. It claims no behavioral coverage, and there are no product tests or template metadata assertions in this baseline.
+`Blasphemous.CustomBackgrounds.Tests` targets `net48`, uses xUnit, references the real nested Mod project, and is explicitly non-packable. `dotnet test` starts the .NET Framework 4.8 host and exits successfully with **zero discovered product tests**. `No test is available` is the expected output. The empty suite checks that restore, build, project reference, and host startup work; it claims no product behavior coverage.
 
 ## Formatting and read-only checks
 
-Restore first, then run the same verification-only commands used by validation:
+Restore, then run the same verification commands used by the validation workflows:
 
 ```powershell
+dotnet restore .\Blasphemous.CustomBackgrounds.sln
 .\scripts\check-crlf.ps1
-dotnet format .\Blasphemous.CustomBackgrounds.sln whitespace --no-restore --verify-no-changes
-dotnet format .\Blasphemous.CustomBackgrounds.sln style --no-restore --severity warn --verify-no-changes
+dotnet format .\Blasphemous.CustomBackgrounds.sln whitespace --verify-no-changes
+dotnet format .\Blasphemous.CustomBackgrounds.sln style --severity warn --verify-no-changes
 ```
 
-- `check-crlf.ps1` examines every tracked `*.cs` file with `git ls-files`, rejects bare LF and bare CR, reports every invalid file, exits nonzero on any violation, and never edits files. A successful check reports the tracked file count and `All tracked C# files use CRLF.`
-- The whitespace and warning-level style commands use `--verify-no-changes`; a proposed change fails the command instead of rewriting the checkout.
-- `.gitattributes` keeps `* text=auto` and adds CRLF checkout for `*.cs`. `.editorconfig` contains only the minimal root/C# CRLF and final-newline settings needed for these gates, not a broad template style policy. Tracked C# migration edits are mechanical: line endings are normalized to CRLF as required by the gates, and nine files gain their previously missing final newline. There are no behavior or public API changes.
+- `.editorconfig` is the complete upstream template dev-branch file, retained byte-for-byte. It enables the root policy, four-space indentation and other whitespace conventions, CRLF line endings for C# with a final newline, and the upstream .NET formatting, style, and naming rules. Applying it required no C# source edits: both format gates pass on the existing code. The exact upstream bytes include some trailing spaces in naming-rule entries; they were deliberately not trimmed.
+- `.gitattributes` is unchanged. It retains `* text=auto` and `*.cs text eol=crlf`.
+- `scripts/check-crlf.ps1` is also the upstream file byte-for-byte. It reads every tracked `*.cs` file returned by `git ls-files`, detects either bare LF or bare CR, prints offending paths under `Non-CRLF tracked C# files:` and exits 1 on a violation, and exits 0 with `All tracked C# files use CRLF.` on success. It never writes files.
+- Both `dotnet format` commands use `--verify-no-changes`. They fail if formatting or warning-level style changes are needed instead of rewriting the checkout. The validation workflows do not pass `--no-restore` to these commands; each formatting job restores in its own preceding step.
+
+The root `NuGet.Config` and the nested Mod `NuGet.Config` register the same HTTPS BepInEx package source, so a clean Windows runner can restore both the empty test host and its transitive Mod dependencies.
 
 ## Explicit deployment to a game directory
 
-Deployment is opt-in. `DeployToGame` is disabled when unset or `false`; in that state `DevFolder` is neither validated nor touched, even when supplied. Packaging still creates the local `publish/` outputs. No hard-coded game path remains.
+Deployment is opt-in. `DeployToGame` is disabled when unset or `false`; in that state `DevFolder` is neither validated nor touched, even when supplied. Packaging still creates the local `publish/` outputs. No hard-coded game path is present.
 
 To deploy, explicitly enable it and supply an existing destination directory. Use a disposable directory for experiments, and back up a real game directory before using this command:
 
@@ -91,90 +93,78 @@ dotnet build .\Blasphemous.CustomBackgrounds.sln -c Release --no-restore `
   -p:DeployToGame=true -p:DevFolder=C:\path\to\existing\destination
 ```
 
-- With `DeployToGame=true`, `DevFolder` must be nonblank and name an existing directory. A blank, missing, or regular-file destination fails the overall command with `DeployToGame is enabled, but DevFolder must name an existing directory. No deployment was attempted.` and no files are written to that destination.
-- Packaging runs before the deployment target. An invalid deployment request can therefore fail **after** `publish/CustomBackgrounds/` and `publish/CustomBackgrounds.zip` have already been generated or overwritten. The command still exits unsuccessfully.
-- For a valid destination, every package file is copied to its matching relative path. Existing matching files are overwritten with the package content, and missing package files are added.
-- Deployment is additive, not a mirror. Unrelated files, unrelated directories, and stale package-like files are preserved. Stale files are not removed automatically and may still affect the game; clean a destination deliberately when stale content is unwanted.
-- A real write failure fails the overall build, but copying is in place and is not transactional. Files copied before the failure are not rolled back; a failed command can leave a partially deployed destination. The same additive rule means no automatic cleanup or rollback is promised after any failure.
+- With `DeployToGame=true`, `DevFolder` must be nonblank and name an existing directory. A blank, missing, or regular-file destination fails the build with `DeployToGame is enabled, but DevFolder must name an existing directory. No deployment was attempted.` and writes nothing to that destination.
+- Packaging runs before deployment. An invalid deployment request can therefore fail after `publish/CustomBackgrounds/` and `publish/CustomBackgrounds.zip` have been generated or overwritten, while the overall command still fails.
+- For a valid destination, every package file is copied to its matching relative path. Existing matching files are overwritten with package content; missing package files are added.
+- Deployment is additive, not a mirror. Unrelated files, unrelated directories, and stale package-like files are preserved. Stale files are not removed automatically and may still affect the game.
+- A write failure fails the overall build, but copying is in place and not transactional. Files copied before the failure are not rolled back, so a failed command can leave a partially deployed directory. There is no automatic cleanup.
 
-## Validation workflows
+## Validation and release workflows
 
-Two read-only GitHub Actions workflows cover repository validation:
+The four workflows follow the reviewed template structure and names, with repository paths adapted to the nested `Blasphemous.CustomBackgrounds` project. The superseded `validate-push.yml`, `discord-release.yml`, `scripts/ci-release/`, and `scripts/ci-notify/` implementations are no longer present.
 
-| Workflow | Trigger | Scope |
-| --- | --- | --- |
-| `.github/workflows/validate-push.yml` | `push` | Branches: `main` only. |
-| `.github/workflows/validate-pr.yml` | `pull_request` | Types: `opened`, `synchronize`, `reopened` only. No target-branch, path, or ignored-file filters, so pull requests for every target branch, including drafts, are covered. |
+| Workflow file | Workflow name | Trigger | Jobs and purpose |
+| --- | --- | --- | --- |
+| `build.yml` | `Build` | `push` to `main` only | One read-only `validate` job on `windows-latest`. |
+| `validate-pr.yml` | `Validate PR` | `pull_request` types `opened`, `synchronize`, `reopened` only | Two independent read-only jobs on `windows-latest`: `build-and-test` and `formatting`. No branch, path, or draft filter. |
+| `release.yml` | `Release` | Tag `push` matching `v[0-9]*` or `[0-9]*` only | One `release` job on `windows-latest` that builds, prepares a draft GitHub release, and optionally publishes NuGet. |
+| `discord.yml` | `Discord` | `release` activity of type `published` only | One conditional `discord` job on `ubuntu-latest` that posts inline with `jq` and `curl`. |
 
-Neither workflow uses `pull_request_target`, secrets, write permissions, deployment, caches, artifacts, or publishing. Both use `windows-latest`, the official pinned checkout/setup actions, .NET `10.0.x`, and read-only `contents` permissions. Each contains two independent jobs with no `needs` edge:
+### Build and pull-request validation
 
-- `build-and-test`: restores the solution, builds Release with `-p:DeployToGame=false`, then runs `dotnet test` Release with `--no-build`/`--no-restore`.
-- `formatting`: runs `scripts/check-crlf.ps1`, restores, verifies whitespace with `dotnet format whitespace ... --verify-no-changes`, then verifies style with `dotnet format style ... --severity warn --verify-no-changes`. It does not rewrite files.
+`Build` and `Validate PR` declare workflow-level `permissions: contents: read`, no secrets, and no write access. They use official `actions/checkout@v7`, `actions/setup-dotnet@v6` with `dotnet-version: 10.0.x`, and `pwsh` as the default shell for `run` steps. Their `Resolve Projects` step requires exactly one root `*.sln` file and exactly one `*.csproj` under `Blasphemous.CustomBackgrounds/`, then exports the solution path.
 
-The repository-level `NuGet.Config` registers the BepInEx HTTPS package source for solution-level restore, so the adjacent test project also resolves its transitive Mod dependencies on a clean runner. The nested Mod keeps its existing `NuGet.Config` with the same source. Restore from either directory exits successfully with one enabled BepInEx source; an isolated restore with fresh package, HTTP, and plugin caches also restores both projects.
+- **`Build`:** the single `validate` job runs, in order: checkout, setup .NET, resolve projects, check CRLF, `dotnet restore $env:SOLUTION`, Release build with `--no-restore -p:DeployToGame=false`, `dotnet test $env:SOLUTION -c Release --no-build`, `dotnet format $env:SOLUTION whitespace --verify-no-changes`, and `dotnet format $env:SOLUTION style --severity warn --verify-no-changes`. It has no secrets or publishing steps. The `push` trigger names only `main`; it is a push-to-main validation workflow, not a replacement release workflow.
+- **`Validate PR` — `build-and-test`:** checkout, setup .NET, resolve projects, restore, build Release with `-p:DeployToGame=false`, and test Release with `--no-build`. The test step intentionally does not pass `--no-restore`; the preceding restore provides assets on the same runner.
+- **`Validate PR` — `formatting`:** checkout, setup .NET, resolve projects, check CRLF, restore, then verify whitespace and warning-level style. The format steps do not pass `--no-restore`; restore is an explicit earlier step in this independent job. No step rewrites source files.
 
-Hosted results are reported only from an actual run. PR [#15](https://github.com/EltonZhang777/Blasphemous.CustomBackgrounds/pull/15) first triggered `Validate Pull Request` at `a66793f`: both jobs reached `Restore` and failed because `BepInEx.Core` was unavailable to the test project on the clean runner. Adding the root package-source configuration fixed that failure. Run [51073910210](https://github.com/EltonZhang777/Blasphemous.CustomBackgrounds/actions/runs/51073910210) at `aa0ffa826c5a2b9d3f2e6c28217ab34f9c8d82c1` completed successfully, with both independent jobs and all their steps succeeding. That observation covers `opened` and `synchronize` delivery for a non-draft pull request. `Validate Push` on `main`, draft pull requests, and `reopened` delivery were not exercised by that run.
+The two `Validate PR` jobs have no `needs` relationship. Each runs on its own fresh `windows-latest` runner, and either failing is reported as a failing check. The workflow uses `pull_request`, not `pull_request_target`. Because it has no branch, path, or draft filters, it is triggered for pull requests targeting any branch, including drafts, for the three listed activity types. It does not add triggers for edited bodies or ready-for-review transitions.
 
-## Tag-driven draft releases
+### Tag validation, ancestry, and version-derived build
 
-`.github/workflows/release.yml` runs only on tag pushes. There is no branch or manual trigger. Its workflow-level permissions are read-only `contents`; its single `release` job on `windows-latest` has only the elevated permissions it needs: `contents: write` and `id-token: write`. It uses official `actions/checkout@v7` with full history, `actions/setup-dotnet@v6` with .NET 10, and `NuGet/login@v1`. Concurrency is grouped per literal tag with cancellation disabled, so two runs for the same tag do not cancel one another.
+`.github/workflows/release.yml` replaces the former PowerShell release helpers with the upstream inline steps. Its workflow-level permissions are read-only `contents`; the `release` job alone has `contents: write` and `id-token: write`. It uses `actions/checkout@v7` with `fetch-depth: 0`, `actions/setup-dotnet@v6` with `10.0.x`, and `NuGet/login@v1`. There is no concurrency group, custom action, external helper module, preflight NuGet HTTP availability query, or cleanup/rollback step.
 
-### Tag format, ancestry, and versioning
+1. **Trigger and tag format.** The workflow is triggered only by a pushed tag matching `v[0-9]*` or `[0-9]*`. A triggered tag must match an inline SemVer 2.0.0 expression accepting stable, prerelease, and build-metadata forms with an optional single lowercase leading `v`. Failure throws `Tag '<tag>' is not valid SemVer 2.0.0.` Tags outside the workflow's patterns do not start a run. The derived version removes only one leading lowercase `v`; prerelease presence is recorded from the SemVer expression. Both values are exported to later steps as `VERSION` and `PRERELEASE`.
+2. **Ancestry.** The inline step runs `git fetch --no-tags origin main`, requires that command to succeed, then runs `git merge-base --is-ancestor $env:GITHUB_SHA origin/main`. A tagged commit that is not reachable from `origin/main` fails. It need not be the current tip of `main`. This checks ancestry of `main`, not `dev`.
+3. **Project resolution and restore.** Exactly one root solution and one project directly under `Blasphemous.CustomBackgrounds/` must be found. The solution is restored with `dotnet restore $env:SOLUTION`.
+4. **Release build, test, and pack.** The steps run `dotnet build $env:SOLUTION -c Release --no-restore -p:Version=$env:VERSION -p:GeneratePackageOnBuild=false -p:DeployToGame=false`, then `dotnet test $env:SOLUTION -c Release --no-build`, then `dotnet pack $env:MOD_PROJECT -c Release --no-build --output publish/nuget -p:PackageVersion=$env:VERSION`. The build's `Version` and the pack's `PackageVersion` are tag-derived; the checked-in project version stays `1.1.0`. Prerelease tags follow this same build and pack path.
 
-Before building artifacts or making GitHub release API or NuGet calls, `Resolve-ReleaseTag.ps1` validates the complete tag against SemVer 2.0.0 with an optional single lowercase leading `v`. Stable, prerelease, and build-metadata forms are accepted; uppercase `V` and malformed tags are rejected. After the workflow's initial repository checkout, the commit checked out for the tag is required to be an ancestor of a freshly fetched `origin/main` (`git fetch --no-tags origin main`). It need not be the current tip of `main`. A tag that is not on `main`, or whose ancestry cannot be established, fails before release creation or publishing.
+The tag-derived version is supplied to the tools as written above. The SDK performs its normal SemVer normalization for assembly/package identity, so build metadata and prerelease labels need not appear identically on every surface. The workflow does not perform an additional normalization or collision check.
 
-For a valid tag, only one leading `v` is removed and the resulting version is passed to the release build through `Version`/`PackageVersion` parameters. It drives the generated Mod metadata, release-built assembly/package identities, and title; the checked-in project version remains `1.1.0`. The derived title is `Custom Backgrounds <tag-derived version>` (for example `Custom Backgrounds 2.1.0+build.005`), with no leading `v`. Ordinary local builds without that override continue to report `1.1.0`.
+### Draft release preparation
 
-The observed SDK normalization is intentionally documented rather than assuming all surfaces preserve the same text. The table below was produced by real release builds and `dotnet pack` with SDK `10.0.401`:
+`Read Mod Identity` reads `Title` and `TargetName` from the Mod project XML, requires both to be nonblank, and exports them as `MOD_TITLE` and `MOD_TARGET_NAME`. For this repository they are `Custom Backgrounds` and `CustomBackgrounds`. `Require Release Artifacts` requires `publish/CustomBackgrounds.zip` to exist and exactly one `*.nupkg` under `publish/nuget`; it exports their paths. It checks presence and the single-package count, not package contents, hashes, or a feed against the version.
 
-| Tag | Tag-derived version and generated `ModInfo` version | Assembly/FileVersion core | Packed `.nupkg` filename | Normalized NuGet identity checked against the feed |
-| --- | --- | --- | --- | --- |
-| `v1.2.3` | `1.2.3` | `1.2.3.0` | `Blasphemous.CustomBackgrounds.1.2.3.nupkg` | `1.2.3` |
-| `v2.2.0-rc.5` | `2.2.0-rc.5` | `2.2.0.0` | `Blasphemous.CustomBackgrounds.2.2.0-rc.5.nupkg` | `2.2.0-rc.5` |
-| `v2.1.0+build.005` | `2.1.0+build.005` | `2.1.0.0` | `Blasphemous.CustomBackgrounds.2.1.0.nupkg` | `2.1.0` |
-| `v2.0.0-RC.1+Exp.Sha` | `2.0.0-RC.1+Exp.Sha` | `2.0.0.0` | `Blasphemous.CustomBackgrounds.2.0.0-RC.1.nupkg` | `2.0.0-RC.1` |
+`Create Or Update Draft Release` is inline `gh` automation with `GH_TOKEN` supplied only to that step from `github.token`:
 
-Assembly/FileVersion retain only the numeric `major.minor.patch.0` core. Prerelease labels are retained in the normalized NuGet identity; `+build` metadata is retained in the generated `ModInfo` and raw `.nuspec` version, but is omitted from the NuGet package filename and normalized identity/core properties. When built in a Git checkout, the SDK may also append a source revision suffix to `FileVersionInfo.ProductVersion`/informational version (for example `2.1.0+build.005.<revision>`). This metadata collision is why duplicate detection uses the normalized package identity, not only the literal tag text.
-
-### Build, draft inspection, and replacement behavior
-
-After tag validation, the workflow restores, builds, tests, and explicitly packs Release with the tag-derived version, `-p:DeployToGame=false`, and `-p:GeneratePackageOnBuild=false`. It requires exactly one Mod ZIP at `publish/CustomBackgrounds.zip` and one matching NuGet package under `artifacts/release/nuget/`. The NuGet package is **never uploaded as a GitHub release asset**.
-
-The draft step inspects existing GitHub releases for the literal tag, including drafts, before writing:
-
-- If that literal tag already has a published release, the run fails before modifying it or pushing to NuGet.
-- If a single draft exists for the literal tag, it is reused. Title, notes/body, manually selected prerelease state, and unrelated existing assets remain untouched. The expected ZIP is uploaded with `gh release upload --clobber`; any unexpected assets are visibly reported, never silently deleted.
-- If no release exists, a draft is created for the tag with the derived title, a short draft-preparation note, and only the Mod ZIP. The workflow never publishes a draft automatically, never sets or clears its prerelease flag, and never removes assets it does not own.
-
-The `--clobber` replacement path is **not atomic**: GitHub CLI deletes the existing expected asset and then uploads the replacement. A failed upload can leave that old ZIP missing rather than restored. After a write, the workflow re-reads releases and verifies the draft identity, retained manual fields, and final asset set. On any failure after a draft was created or updated, the run fails, performs no cleanup, deletion, rollback, or automatic retry, and leaves the draft for inspection. Such a retained draft may be incomplete or have a missing ZIP and is **not automatically safe to publish**; review it manually before retrying or publishing.
+- The release title is `$MOD_TITLE $VERSION`, for example `Custom Backgrounds 2.1.0+build.005`; no leading `v` is included in that displayed version.
+- It queries `gh release view $GITHUB_REF_NAME --json isDraft --jq '.isDraft' 2>$null`. If the command exits 0 and the trimmed result is not `true`, the workflow throws `Release <tag> is already published; refusing to modify it.` and does not edit the release or reach NuGet publishing.
+- If the view exits 0 and the result is `true`, the workflow runs `gh release edit <tag> --draft --title <title> --notes 'Draft release for tag.'`. If the view exits nonzero, it treats that as no existing release and runs `gh release create <tag> --draft --title <title> --notes 'Draft release for tag.'`. The view command's exit status is the only distinction used; its stderr is suppressed and view errors are not separately classified.
+- When `PRERELEASE` is `true`, either command also receives `--prerelease`. The workflow never invokes a publish operation, passes no explicit flag to clear an existing draft's prerelease marking, and leaves final publication to a maintainer. A nonzero create/edit command fails the step with `Could not create or update the draft release.`
+- It uploads only the Mod ZIP with `gh release upload $GITHUB_REF_NAME $env:ZIP_PATH --clobber` and fails with `Could not upload the release zip.` on a nonzero exit. The CLI's `--clobber` requests replacement of an existing asset with that name. The workflow adds no atomic replacement, backup, or rollback around it; a failed upload is not restored by this workflow. Existing assets other than the uploaded name are not enumerated, reported, or deleted. The `.nupkg` is built for NuGet distribution only and is never attached to the GitHub release.
+- The draft is not read back after writing. There is no cleanup on a later failure. A created or updated draft remains for manual inspection and may be incomplete; it is not automatically safe to publish. The workflow never deletes a draft and never creates a backup copy.
 
 ### Optional NuGet trusted publishing
 
-NuGet publication is optional and uses OIDC trusted publishing rather than a stored NuGet API key:
+NuGet publication uses OIDC rather than a stored API-key secret. To enable it, configure the nuget.org trusted-publishing policy for package `Blasphemous.CustomBackgrounds`, this repository, and workflow `release.yml`, then configure the repository secret `NUGET_USERNAME` with the nuget.org account username. `NUGET_USERNAME` is exposed as workflow-level environment from `secrets.NUGET_USERNAME`; a missing secret resolves to an empty string.
 
-1. Configure a trusted-publishing policy for package `Blasphemous.CustomBackgrounds` on nuget.org for this GitHub repository and the `.github/workflows/release.yml` workflow.
-2. Add the repository secret `NUGET_USERNAME` containing the nuget.org account username used for that policy. Do not create a `NUGET_API_KEY` or password secret for this workflow.
+After the draft upload step has succeeded, the release workflow runs the NuGet steps in order:
 
-After the draft has been prepared, the workflow always runs a read-only Check stage with the tag-derived version and `NUGET_USERNAME` scoped to that step:
-
-- **Username absent, empty, or whitespace:** a visible warning says NuGet configuration is missing, the step recommends skipping publication, and the run succeeds after preparing the draft. No NuGet authentication or push is attempted; the locally packed `.nupkg` is not published or attached.
-- **Configured and normalized version not listed:** the Check stage queries the official NuGet flat-container version index for `Blasphemous.CustomBackgrounds` and finds the normalized version available (HTTP 404 for a new package or a version index that does not list it). The workflow then logs in with `NuGet/login@v1` using `NUGET_USERNAME` and OIDC `id-token: write`, receives a short-lived key, and immediately attempts to push the freshly packed `.nupkg` with `dotnet nuget push --skip-duplicate`. A fresh upload succeeds only when the client reports the package was pushed.
-- **Configured and normalized version already occupied:** a visible warning names the package ID and occupied normalized version. The workflow skips login and push, does not replace the existing package, and keeps the job successful. This rule applies uniformly to same-tag reruns, aliases such as `v1.2.3` and `1.2.3`, and metadata variants such as `v2.1.0+build.005` colliding with `2.1.0`. It does not guess which tag occupied the version and **does not verify the existing package contents against the current build**.
-- **Version occupied between the check and push:** the read-only check cannot prevent two qualifying tags from racing, so the normalized version can become occupied before or during the upload. The push uses the maintained client's `--skip-duplicate` behavior. When that client exits successfully with its specific occupied-version result (`Conflict` followed by the `Package '<path>' already exists at feed '<feed>'.` result), the script emits a visible warning naming the package ID and normalized version, states that the existing package was not replaced and its contents were not verified against the current build, and succeeds as an occupied-version skip. It does not report a fresh push and does not guess which tag or publisher occupied the version.
-- **Errors are failures, not skips:** unexpected feed responses, malformed index data, or transport errors in the availability check fail the run before login. Missing derived login output, authentication failure, or a nonzero `dotnet nuget push` fails the job and overall run; a nonzero result is not converted into a skip merely because its output mentions a duplicate. An exit-zero result is accepted only when the client reports exactly one of the reviewed fresh-push or occupied-version outcomes. An ambiguous or unrecognized exit-zero result fails closed and retains the draft rather than claiming success or a skip.
-
-Stable and prerelease tags follow the same immediate-publication path when available. A prerelease NuGet package can therefore become public and persistent while its GitHub release is still an unpublished draft. If login or push fails after draft preparation, the draft remains and may be incomplete; inspect it before retrying or publishing. Occupied-version warnings, fresh-push confirmations, and failure diagnostics leave the existing package and GitHub draft unchanged. Secret and derived-key values are redacted before captured output or failure details are logged, including on the duplicate path; the derived key is supplied to the push process through its environment rather than command-line arguments.
+- **Username empty:** `Warn Missing NuGet Username` runs when `env.NUGET_USERNAME == ''` and emits `NUGET_USERNAME is not set; skipping NuGet login and push.` as a warning. Login and push are both skipped by their `if` conditions. The draft preparation result stands and the job succeeds; the packed `.nupkg` is left only in the workspace, not published and not attached to GitHub. Only the empty string is treated as absent; a whitespace-only value is nonempty.
+- **Username configured:** the `NuGet Login` step (`NuGet/login@v1`, id `nuget-login`) runs with the username and the job's `id-token: write` permission. The next step receives the login output in `NUGET_API_KEY` and runs `dotnet nuget push $env:NUPKG_PATH --api-key $env:NUGET_API_KEY --source https://api.nuget.org/v3/index.json --skip-duplicate`.
+- **Duplicates and failures:** there is no workflow-level query of nuget.org before login. The workflow relies on the .NET CLI's `--skip-duplicate` behavior for an already-occupied package version and adds no custom warning, identity normalization check, occupied-version classifier, or content comparison. It also has no custom output redaction. A login or push failure is not converted into a success by this workflow. Because NuGet publication follows draft preparation, a configured successful push makes the package public immediately even though the GitHub release remains a draft. A later failure leaves the already-created or updated draft in place without rollback or cleanup.
 
 ### Discord notification for published stable releases
 
-`.github/workflows/discord-release.yml` is separate from release preparation and NuGet publication. It triggers only on GitHub `release` activity of type `published`; its `notify` job runs only when `github.event.release.draft` and `github.event.release.prerelease` are both false. GitHub draft activity and releases marked prerelease do not send a request and are not failures. There is no major-version threshold: stable published releases including `0.x` are eligible.
+`.github/workflows/discord.yml` is independent of the release workflow. It has workflow-level `permissions: contents: read`, no checkout step, no custom script, and one job named `discord` on `ubuntu-latest`. It is triggered only by `release` activity of type `published`. The job condition is `${{ !github.event.release.draft && !github.event.release.prerelease }}`; draft and prerelease activity skips the job entirely rather than failing or sending a request. Every stable release is eligible, including `0.x`; there is no major-version threshold.
 
-The workflow has read-only `contents` permission and uses `windows-latest`. Its checkout explicitly selects `${{ github.event.repository.default_branch }}` with persisted credentials disabled, so the notification always runs the reviewed script from the repository's default branch instead of an older tag's code from the triggering release. A previously published eligible release can still enter this workflow, but it cannot make the job execute a missing or older notification script with access to the webhook. The webhook and release fields are exposed only to the notification step. To enable notifications, add the optional repository secret `WEBHOOK_URL` with a Discord webhook URL.
+The job supplies `WEBHOOK_URL` from `secrets.WEBHOOK_URL`, `RELEASE_NAME` from `github.event.release.name`, and `RELEASE_URL` from `github.event.release.html_url` as job-level environment. Both inline steps are defined in the workflow itself; nothing is checked out from the release tag or executed from repository scripts.
 
-- If `WEBHOOK_URL` is missing, empty, or whitespace, the script emits a visible warning, skips the request, and succeeds with zero HTTP requests.
-- If configured, it sends an HTTP `POST` with `application/json` and a concise `content` value of `<release name> was published: <release URL>` (falling back to the tag, then `GitHub release`, if the name is blank). `allowed_mentions.parse` is `[]` so release names cannot create mentions. It validates the webhook and release URL before posting.
-- A non-2xx HTTP status or transport failure fails the notification job. Errors are generic and do not print the webhook URL, token, response headers, or response body. Never commit a real webhook value to the repository.
+- **Missing webhook:** `Warn Missing Webhook` runs when `env.WEBHOOK_URL == ''` and echoes `WEBHOOK_URL is not set; skipping the Discord notification.` as a workflow warning. `Notify Discord` has the complementary condition and does not run, so there is no HTTP request and the job succeeds. Only the empty string takes this branch; whitespace is treated as configured.
+- **Configured webhook:** `Notify Discord` uses Bash with `jq` and `curl`. It builds `{"content":"Release published: $RELEASE_NAME - $RELEASE_URL"}` using `jq -n --arg`, then runs `curl --silent --show-error --fail-with-body -H "Content-Type: application/json" -d "$payload" "$WEBHOOK_URL"`. The release name and URL are interpolated as supplied; there is no tag or `GitHub release` fallback, no `allowed_mentions` setting, no URL validation, no mention suppression, and no retry or custom error redaction. `curl` exits nonzero for HTTP error statuses and transport failures, failing the step and job. Never commit a real webhook value to the repository.
 
-## Verification status and limits
+## Verification snapshot and limits
 
-The [acceptance matrix](docs/verification/acceptance-matrix.md) records the tested local commit, actual local commands and results, package/deployment probes, negative cases, documentation review, and the later hosted pull-request validation evidence. Local builds, packaging, tests (empty host), formatting, version-normalization checks, and local harness/static checks passed. The read-only `Validate Pull Request` workflow was observed passing at `aa0ffa826c5a2b9d3f2e6c28217ab34f9c8d82c1`, after the post-review Discord remediation at `366e85ac20378f9a0d37dc5b87df5be9988f7843` (run [51087946453](https://github.com/EltonZhang777/Blasphemous.CustomBackgrounds/actions/runs/51087946453)), and after the concurrent NuGet publication remediation at `62ce2c17367c8ae418119a65120d5f36e6158384` (run [51231285888](https://github.com/EltonZhang777/Blasphemous.CustomBackgrounds/actions/runs/51231285888)). Those runs validate repository CI, not a hosted release, NuGet publication, or Discord delivery. The duplicate-at-push remediation is backed by source inspection, fixtures, and a local probe of the real NuGet client against a loopback server; **`Validate Push` on `main` and the hosted release workflow, real GitHub draft/release API operations, real NuGet OIDC login/publication, and real Discord delivery were not run** and remain `NOT RUN`, not passed. Each requires separately authorized external integration and direct observation before it may be reported as working.
+The [acceptance matrix](docs/verification/acceptance-matrix.md) records the exact CI-alignment snapshot and observed local results. The implementation commit is `f5559efdfbe34a2c496b85508c6e1ea04313091d`. Local verification passed the raw-upstream comparison and YAML/PowerShell static checks, the CRLF gate, restore, Release build with 60 warnings and 0 errors, the intentionally empty test host, and both format verification commands. A subsequent local read-only review found no P0/P1/P2 implementation defect.
+
+Those are local results on the alignment snapshot. They do not claim a hosted pass for an unobserved commit/event and do not claim any real tag push, GitHub release creation/edit/upload, NuGet OIDC authentication or publication, Discord HTTP delivery, deployment to a real game directory, or `Build` run on `main`. Those external operations were not run for this alignment and remain `NOT RUN`. Hosted pull-request evidence is recorded only from an actual run at its exact head.
