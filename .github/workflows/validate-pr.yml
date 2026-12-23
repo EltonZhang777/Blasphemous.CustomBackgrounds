@@ -1,4 +1,4 @@
-name: Validate Pull Request
+name: Validate PR
 
 on:
   pull_request:
@@ -14,47 +14,61 @@ defaults:
 jobs:
   build-and-test:
     runs-on: windows-latest
-    permissions:
-      contents: read
+
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v7
+    - name: Checkout Repository
+      uses: actions/checkout@v7
 
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: 10.0.x
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v6
+      with:
+        dotnet-version: 10.0.x
 
-      - name: Restore
-        run: dotnet restore .\Blasphemous.CustomBackgrounds.sln
+    - name: Resolve Projects
+      run: |
+        $solutions = @(Get-ChildItem -Path . -Filter *.sln -File)
+        if ($solutions.Count -ne 1) { throw "Expected exactly one root solution; found $($solutions.Count)." }
+        $mod = @(Get-ChildItem -Path Blasphemous.CustomBackgrounds -Filter *.csproj -File)
+        if ($mod.Count -ne 1) { throw "Expected exactly one Mod project; found $($mod.Count)." }
+        "SOLUTION=$($solutions[0].FullName)" >> $env:GITHUB_ENV
 
-      - name: Build
-        run: dotnet build .\Blasphemous.CustomBackgrounds.sln --configuration Release --no-restore -p:DeployToGame=false
+    - name: Restore
+      run: dotnet restore $env:SOLUTION
 
-      - name: Test
-        run: dotnet test .\Blasphemous.CustomBackgrounds.sln --configuration Release --no-build
+    - name: Build
+      run: dotnet build $env:SOLUTION -c Release --no-restore -p:DeployToGame=false
+
+    - name: Test
+      run: dotnet test $env:SOLUTION -c Release --no-build
 
   formatting:
     runs-on: windows-latest
-    permissions:
-      contents: read
+
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v7
+    - name: Checkout Repository
+      uses: actions/checkout@v7
 
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: 10.0.x
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v6
+      with:
+        dotnet-version: 10.0.x
 
-      - name: Enforce CRLF for tracked C# files
-        run: ./scripts/check-crlf.ps1
+    - name: Resolve Projects
+      run: |
+        $solutions = @(Get-ChildItem -Path . -Filter *.sln -File)
+        if ($solutions.Count -ne 1) { throw "Expected exactly one root solution; found $($solutions.Count)." }
+        $mod = @(Get-ChildItem -Path Blasphemous.CustomBackgrounds -Filter *.csproj -File)
+        if ($mod.Count -ne 1) { throw "Expected exactly one Mod project; found $($mod.Count)." }
+        "SOLUTION=$($solutions[0].FullName)" >> $env:GITHUB_ENV
 
-      - name: Restore
-        run: dotnet restore .\Blasphemous.CustomBackgrounds.sln
+    - name: Check CRLF
+      run: ./scripts/check-crlf.ps1
 
-      - name: Check formatting
-        run: |
-          dotnet format whitespace .\Blasphemous.CustomBackgrounds.sln --no-restore --verify-no-changes
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          dotnet format style .\Blasphemous.CustomBackgrounds.sln --no-restore --severity warn --verify-no-changes
+    - name: Restore
+      run: dotnet restore $env:SOLUTION
+
+    - name: Format Whitespace
+      run: dotnet format $env:SOLUTION whitespace --verify-no-changes
+
+    - name: Format Style
+      run: dotnet format $env:SOLUTION style --severity warn --verify-no-changes

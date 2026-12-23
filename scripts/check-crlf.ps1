@@ -1,28 +1,32 @@
+# Fails when a tracked C# file does not use CRLF line endings.
+# Read-only: lists every offending file and exits 1.
+
 $ErrorActionPreference = 'Stop'
 
-$rawFiles = & git -c core.quotePath=false ls-files -z -- '*.cs'
+$root = & git rev-parse --show-toplevel
 if ($LASTEXITCODE -ne 0) {
-    Write-Error "git ls-files failed with exit code $LASTEXITCODE." -ErrorAction Continue
+    Write-Host 'Not inside a git repository.'
     exit 1
 }
 
-$files = @()
-if ($null -ne $rawFiles) {
-    $files = ([string]$rawFiles).Split([char]0, [System.StringSplitOptions]::RemoveEmptyEntries)
+$files = @(& git -C $root -c core.quotePath=false ls-files -z -- '*.cs')
+if ($LASTEXITCODE -ne 0) {
+    Write-Host 'git ls-files failed.'
+    exit 1
 }
 
-$invalidFiles = [System.Collections.Generic.List[string]]::new()
-foreach ($file in $files) {
-    $path = Join-Path -Path $PWD.ProviderPath -ChildPath $file
-    $content = [System.IO.File]::ReadAllText($path)
-    if ($content -match "(?<!\r)\n|\r(?!\n)") {
-        $invalidFiles.Add($file)
+$bad = @()
+foreach ($file in ($files -split "`0" | Where-Object { $_ -ne '' })) {
+    $text = [System.IO.File]::ReadAllText((Join-Path $root $file))
+    if ($text -match '(?<!\r)\n|\r(?!\n)') {
+        $bad += $file
     }
 }
 
-if ($invalidFiles.Count -gt 0) {
-    Write-Error ("C# files must use CRLF: " + ($invalidFiles -join ', ')) -ErrorAction Continue
+if ($bad.Count -gt 0) {
+    Write-Host 'Non-CRLF tracked C# files:'
+    $bad | ForEach-Object { Write-Host "  $_" }
     exit 1
 }
 
-Write-Host "All tracked C# files use CRLF. Checked $($files.Count) C# files."
+Write-Host 'All tracked C# files use CRLF.'
