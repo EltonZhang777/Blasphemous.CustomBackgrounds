@@ -5,7 +5,10 @@ using Blasphemous.ModdingAPI;
 using Blasphemous.ModdingAPI.Files;
 using Framework.Managers;
 using Gameplay.UI;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using System;
+using System.IO;
 using System.Linq;
 using UnityEngine;
 using UnityEngine.UI;
@@ -105,11 +108,21 @@ public abstract class BaseBackground
                 spriteSize = sprite.rect.size;
                 break;
             case BaseBackgroundInfo.SpriteType.Animated:
-                if (!Main.TryImportAnimation(fileHandler, info.fileName, backgroundInfo.animationImportInfo, out animationInfo))
+                try
                 {
-                    throw new ArgumentException($"Failed loading animated background `{backgroundInfo.name}`!");
+                    AnimationImportPlan importPlan = Main.ImportAnimation(
+                        fileHandler,
+                        info.fileName,
+                        backgroundInfo.animationImportInfo,
+                        backgroundInfo.name,
+                        out animationInfo);
+                    spriteSize = new Vector2(importPlan.FrameWidth.Value, importPlan.FrameHeight.Value);
                 }
-                spriteSize = new Vector2(backgroundInfo.animationImportInfo.Width, backgroundInfo.animationImportInfo.Height);
+                catch (AnimationImportException exception)
+                {
+                    ModLog.Error(exception.Message);
+                    throw;
+                }
                 break;
         }
 
@@ -134,8 +147,123 @@ public abstract class BaseBackground
     public BaseBackground(
         FileHandler fileHandler,
         string backgroundInfoJsonFileLocation)
-        : this(fileHandler, fileHandler.LoadDataAsJson<BaseBackgroundInfo>(backgroundInfoJsonFileLocation))
+        : this(fileHandler, LoadBackgroundInfo(fileHandler, backgroundInfoJsonFileLocation))
     { }
+
+    private static BaseBackgroundInfo LoadBackgroundInfo(FileHandler fileHandler, string jsonFileLocation)
+    {
+        if (fileHandler == null || string.IsNullOrEmpty(jsonFileLocation))
+        {
+            throw new AnimationImportException(
+                AnimationImportFailureKind.InvalidBackgroundConfiguration,
+                null,
+                jsonFileLocation,
+                null,
+                $"Custom background, file `{jsonFileLocation}`: configuration error: the background could not be read as background JSON because no readable configuration file location was supplied; nothing was constructed or registered.");
+        }
+
+        string rawJson;
+        bool fileFound;
+        try
+        {
+            fileFound = fileHandler.LoadDataAsText(jsonFileLocation, out rawJson);
+        }
+        catch (Exception exception)
+        {
+            throw new AnimationImportException(
+                AnimationImportFailureKind.InvalidBackgroundConfiguration,
+                null,
+                jsonFileLocation,
+                null,
+                $"Custom background, file `{jsonFileLocation}`: configuration error: the background could not be read as background JSON ({exception.GetType().Name}): {exception.Message}; nothing was constructed or registered.",
+                exception);
+        }
+
+        if (!fileFound || rawJson == null)
+        {
+            throw new AnimationImportException(
+                AnimationImportFailureKind.InvalidBackgroundConfiguration,
+                null,
+                jsonFileLocation,
+                null,
+                $"Custom background, file `{jsonFileLocation}`: configuration error: the background could not be read as background JSON because the configuration file is missing or unreadable; nothing was constructed or registered.");
+        }
+
+        try
+        {
+            // Validate the complete document before constructing any DTO. The converter can
+            // recover a malformed settings subtree as an unreadable sentinel for contextual
+            // diagnostics, but the production loading boundary must never accept an invalid
+            // whole document merely because that recovery left the outer reader usable.
+            JToken root = JToken.Parse(rawJson);
+            if (root == null || root.Type != JTokenType.Object)
+            {
+                throw new JsonSerializationException(
+                    "The background configuration root must be a JSON object describing the background.");
+            }
+
+            // Deserialize the original text with the same Json.NET entry point used by the
+            // existing public animationImportInfo surface, after validating the whole document.
+            BaseBackgroundInfo info = JsonConvert.DeserializeObject<BaseBackgroundInfo>(rawJson);
+            if (info == null)
+            {
+                throw new JsonSerializationException(
+                    "The background configuration JSON did not produce a background description.");
+            }
+            return info;
+        }
+        catch (JsonException exception)
+        {
+            string backgroundName = TryExtractBackgroundName(rawJson);
+            string subject = string.IsNullOrEmpty(backgroundName)
+                ? "Custom background"
+                : $"Custom background `{backgroundName}`";
+            throw new AnimationImportException(
+                AnimationImportFailureKind.InvalidBackgroundConfiguration,
+                backgroundName,
+                jsonFileLocation,
+                null,
+                $"{subject}, file `{jsonFileLocation}`: configuration error: the background could not be read as background JSON ({exception.GetType().Name}): {exception.Message} Nothing was constructed or registered.",
+                exception);
+        }
+    }
+
+    private static string TryExtractBackgroundName(string rawJson)
+    {
+        string backgroundName = null;
+        try
+        {
+            using (JsonTextReader reader = new JsonTextReader(new StringReader(rawJson)))
+            {
+                bool expectingNameValue = false;
+                while (reader.Read())
+                {
+                    if (reader.TokenType == JsonToken.Comment)
+                        continue;
+
+                    if (expectingNameValue)
+                    {
+                        if (reader.Depth == 1 && reader.TokenType == JsonToken.String)
+                            backgroundName = reader.Value as string;
+                        expectingNameValue = false;
+                    }
+
+                    if (reader.Depth == 1
+                        && reader.TokenType == JsonToken.PropertyName
+                        && string.Equals(reader.Value as string, "name", StringComparison.Ordinal))
+                    {
+                        expectingNameValue = true;
+                    }
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            // Keep only a name read before the syntax failure. Fields after the failure are
+            // untrusted and may belong to an unrelated or unfinished part of the document.
+        }
+        return backgroundName;
+    }
 
     /// <summary>
     /// Initialize the GameObject, then set it to inactive.

@@ -61,6 +61,16 @@ public class Main : BaseUnityPlugin
         return true;
     }
 
+    internal static AnimationImportPlan ImportAnimation(
+        FileHandler fileHandler,
+        string fileName,
+        AnimationImportInfo importInfo,
+        string backgroundName,
+        out AnimationInfo animationInfo)
+    {
+        return AnimationImportAdapter.Import(fileHandler, fileName, importInfo, backgroundName, out animationInfo);
+    }
+
     /// <summary>
     /// Try importing sprite by passing in SpriteImportInfo
     /// </summary>
