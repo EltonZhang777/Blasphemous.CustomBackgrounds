@@ -9,8 +9,8 @@ using UnityEngine;
 namespace Blasphemous.CustomBackgrounds;
 
 [BepInPlugin(ModInfo.MOD_ID, ModInfo.MOD_NAME, ModInfo.MOD_VERSION)]
-[BepInDependency("Blasphemous.ModdingAPI", "2.4.1")]
-[BepInDependency("Blasphemous.CheatConsole", "1.0.1")]
+[BepInDependency("Blasphemous.ModdingAPI", "3.0.1")]
+[BepInDependency("Blasphemous.CheatConsole", "1.1.0")]
 public class Main : BaseUnityPlugin
 {
     public static CustomBackgrounds CustomBackgrounds { get; private set; }
