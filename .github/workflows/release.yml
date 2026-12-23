@@ -1,0 +1,127 @@
+name: Release
+
+on:
+  push:
+    tags:
+    - "v[0-9]*"
+    - "[0-9]*"
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: pwsh
+
+env:
+  NUGET_USERNAME: ${{ secrets.NUGET_USERNAME }}
+
+jobs:
+  release:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+      id-token: write
+
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v6
+      with:
+        dotnet-version: 10.0.x
+
+    - name: Validate Tag
+      run: |
+        $tag = $env:GITHUB_REF_NAME
+        $semver = '^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$'
+        if ($tag -notmatch $semver) { throw "Tag '$tag' is not valid SemVer 2.0.0." }
+        $version = $tag -replace '^v', ''
+        $prerelease = [bool]$Matches[4]
+        "VERSION=$version" >> $env:GITHUB_ENV
+        "PRERELEASE=$($prerelease.ToString().ToLowerInvariant())" >> $env:GITHUB_ENV
+
+    - name: Verify Main Ancestor
+      run: |
+        git fetch --no-tags origin main
+        if ($LASTEXITCODE -ne 0) { throw 'Could not fetch origin/main.' }
+        git merge-base --is-ancestor $env:GITHUB_SHA origin/main
+        if ($LASTEXITCODE -ne 0) { throw "Tag commit $env:GITHUB_SHA is not an ancestor of origin/main." }
+
+    - name: Resolve Projects
+      run: |
+        $solutions = @(Get-ChildItem -Path . -Filter *.sln -File)
+        if ($solutions.Count -ne 1) { throw "Expected exactly one root solution; found $($solutions.Count)." }
+        $mod = @(Get-ChildItem -Path Blasphemous.CustomBackgrounds -Filter *.csproj -File)
+        if ($mod.Count -ne 1) { throw "Expected exactly one Mod project; found $($mod.Count)." }
+        "SOLUTION=$($solutions[0].FullName)" >> $env:GITHUB_ENV
+        "MOD_PROJECT=$($mod[0].FullName)" >> $env:GITHUB_ENV
+
+    - name: Restore
+      run: dotnet restore $env:SOLUTION
+
+    - name: Build
+      run: dotnet build $env:SOLUTION -c Release --no-restore -p:Version=$env:VERSION -p:GeneratePackageOnBuild=false -p:DeployToGame=false
+
+    - name: Test
+      run: dotnet test $env:SOLUTION -c Release --no-build
+
+    - name: Pack
+      run: dotnet pack $env:MOD_PROJECT -c Release --no-build --output publish/nuget -p:PackageVersion=$env:VERSION
+
+    - name: Read Mod Identity
+      run: |
+        [xml]$project = Get-Content $env:MOD_PROJECT
+        $title = @($project.Project.PropertyGroup.Title | Where-Object { $_ }) | Select-Object -First 1
+        $targetName = @($project.Project.PropertyGroup.TargetName | Where-Object { $_ }) | Select-Object -First 1
+        if ([string]::IsNullOrWhiteSpace($title)) { throw 'The Mod project has no Title.' }
+        if ([string]::IsNullOrWhiteSpace($targetName)) { throw 'The Mod project has no TargetName.' }
+        "MOD_TITLE=$title" >> $env:GITHUB_ENV
+        "MOD_TARGET_NAME=$targetName" >> $env:GITHUB_ENV
+
+    - name: Require Release Artifacts
+      run: |
+        $zip = Join-Path 'publish' "$($env:MOD_TARGET_NAME).zip"
+        if (-not (Test-Path $zip)) { throw "Missing release zip: $zip" }
+        $nupkgs = @(Get-ChildItem -Path 'publish/nuget' -Filter '*.nupkg' -File)
+        if ($nupkgs.Count -ne 1) { throw "Expected exactly one nupkg; found $($nupkgs.Count)." }
+        "ZIP_PATH=$((Resolve-Path $zip).Path)" >> $env:GITHUB_ENV
+        "NUPKG_PATH=$($nupkgs[0].FullName)" >> $env:GITHUB_ENV
+
+    - name: Create Or Update Draft Release
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        $title = "$env:MOD_TITLE $env:VERSION"
+        $isDraft = gh release view $env:GITHUB_REF_NAME --json isDraft --jq '.isDraft' 2>$null
+        if ($LASTEXITCODE -eq 0) {
+          if ($isDraft.Trim() -ne 'true') { throw "Release $env:GITHUB_REF_NAME is already published; refusing to modify it." }
+          $ghArgs = @('release', 'edit', $env:GITHUB_REF_NAME, '--draft', '--title', $title, '--notes', 'Draft release for tag.')
+        } else {
+          $ghArgs = @('release', 'create', $env:GITHUB_REF_NAME, '--draft', '--title', $title, '--notes', 'Draft release for tag.')
+        }
+        if ($env:PRERELEASE -eq 'true') { $ghArgs += '--prerelease' }
+        gh @ghArgs
+        if ($LASTEXITCODE -ne 0) { throw 'Could not create or update the draft release.' }
+        gh release upload $env:GITHUB_REF_NAME $env:ZIP_PATH --clobber
+        if ($LASTEXITCODE -ne 0) { throw 'Could not upload the release zip.' }
+
+    - name: Warn Missing NuGet Username
+      if: env.NUGET_USERNAME == ''
+      run: Write-Warning 'NUGET_USERNAME is not set; skipping NuGet login and push.'
+
+    - name: NuGet Login
+      if: env.NUGET_USERNAME != ''
+      id: nuget-login
+      uses: NuGet/login@v1
+      with:
+        user: ${{ env.NUGET_USERNAME }}
+
+    - name: Push NuGet Package
+      if: env.NUGET_USERNAME != ''
+      env:
+        NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
+      run: dotnet nuget push $env:NUPKG_PATH --api-key $env:NUGET_API_KEY --source https://api.nuget.org/v3/index.json --skip-duplicate
