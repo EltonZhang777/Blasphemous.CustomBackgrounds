@@ -1,8 +1,8 @@
 # Blasphemous.CustomBackgrounds
 
-Custom Backgrounds is a nested `net35` Blasphemous Mod with self-contained packaging, explicit opt-in game deployment, an intentionally empty `net48` xUnit host, and GitHub Actions for validation, tag-driven draft releases, optional NuGet trusted publishing, and optional Discord notifications.
+Custom Backgrounds is a nested `net35` Blasphemous Mod with self-contained packaging, explicit opt-in game deployment, an intentionally empty `net48` xUnit host, and GitHub Actions for validation, tag-driven draft releases, optional NuGet trusted publishing, and Discord release notifications that require a configured `WEBHOOK_URL`.
 
-The repository retains its nested product layout and identity while aligning its CI and editor settings with the reviewed [Blasphemous.LevelFrameworkExtended PR #135](https://github.com/EltonZhang777/Blasphemous.LevelFrameworkExtended/pull/135/changes). This README describes the behavior in this repository. For the migration boundaries and the later CI alignment, see the [ADR](docs/adr/0001-template-baseline-migration-boundaries.md). For local commands, exact snapshots, and unexecuted operations, see the [verification matrix](docs/verification/acceptance-matrix.md).
+The repository retains its nested product layout and identity. Its CI and editor settings align with the reviewed [Blasphemous.LevelFrameworkExtended PR #135](https://github.com/EltonZhang777/Blasphemous.LevelFrameworkExtended/pull/135/changes), except that Discord publication follows `Blasphemous.EditorMode` as described below. This README describes the behavior in this repository. For the migration boundaries and CI revision history, see the [ADR](docs/adr/0001-template-baseline-migration-boundaries.md). For local commands, exact snapshots, and unexecuted operations, see the [verification matrix](docs/verification/acceptance-matrix.md).
 
 ## Prerequisites
 
@@ -10,7 +10,7 @@ The repository retains its nested product layout and identity while aligning its
 - PowerShell 7 (`pwsh`) for local scripts and the Windows GitHub runners. The commands below run from a repository-root PowerShell prompt.
 - Git for source status, CRLF discovery, and release ancestry checks.
 - No game installation is needed to restore, build, test, or package. The test project supplies its `net48` reference assemblies through a pinned NuGet package.
-- No local `jq` or `curl` installation is needed. Those tools are used only by the hosted Discord workflow on `ubuntu-latest`.
+- No local `jq` or `curl` installation is needed. Discord delivery is delegated to a version-tagged third-party Action on GitHub's hosted `ubuntu-latest` runner.
 
 ## Retained layout and identity
 
@@ -29,7 +29,7 @@ scripts/check-crlf.ps1                           read-only CRLF check
   build.yml                                      Build
   validate-pr.yml                                Validate PR
   release.yml                                    Release
-  discord.yml                                    Discord
+  discord.yml                                    EditorMode-based Discord release notification
 NuGet.Config                                     repository-level BepInEx source
 .editorconfig                                   full upstream template editor policy
 docs/adr/0001-template-baseline-migration-boundaries.md
@@ -101,14 +101,14 @@ dotnet build .\Blasphemous.CustomBackgrounds.sln -c Release --no-restore `
 
 ## Validation and release workflows
 
-The four workflows follow the reviewed template structure and names, with repository paths adapted to the nested `Blasphemous.CustomBackgrounds` project. The superseded `validate-push.yml`, `discord-release.yml`, `scripts/ci-release/`, and `scripts/ci-notify/` implementations are no longer present.
+`build.yml`, `validate-pr.yml`, and `release.yml` follow the reviewed template structure and names, with repository paths adapted to the nested `Blasphemous.CustomBackgrounds` project. `discord.yml` instead follows the [EditorMode dev Discord workflow at `e3c10ca`](https://github.com/EltonZhang777/Blasphemous.EditorMode/blob/e3c10ca591ee58c5cb8332a2efc2b69c2d26369c/.github/workflows/discord.yml) byte-for-byte. The superseded `validate-push.yml`, `discord-release.yml`, `scripts/ci-release/`, and `scripts/ci-notify/` implementations are no longer present.
 
 | Workflow file | Workflow name | Trigger | Jobs and purpose |
 | --- | --- | --- | --- |
 | `build.yml` | `Build` | `push` to `main` only | One read-only `validate` job on `windows-latest`. |
 | `validate-pr.yml` | `Validate PR` | `pull_request` types `opened`, `synchronize`, `reopened` only | Two independent read-only jobs on `windows-latest`: `build-and-test` and `formatting`. No branch, path, or draft filter. |
 | `release.yml` | `Release` | Tag `push` matching `v[0-9]*` or `[0-9]*` only | One `release` job on `windows-latest` that builds, prepares a draft GitHub release, and optionally publishes NuGet. |
-| `discord.yml` | `Discord` | `release` activity of type `published` only | One conditional `discord` job on `ubuntu-latest` that posts inline with `jq` and `curl`. |
+| `discord.yml` | Not declared | `release` activity of type `published` only | One conditional `discord` job on `ubuntu-latest` that fails when the webhook secret is empty and otherwise delegates to `step-security/github-releases-to-discord@v1.20.0`. |
 
 ### Build and pull-request validation
 
@@ -156,15 +156,17 @@ After the draft upload step has succeeded, the release workflow runs the NuGet s
 
 ### Discord notification for published stable releases
 
-`.github/workflows/discord.yml` is independent of the release workflow. It has workflow-level `permissions: contents: read`, no checkout step, no custom script, and one job named `discord` on `ubuntu-latest`. It is triggered only by `release` activity of type `published`. The job condition is `${{ !github.event.release.draft && !github.event.release.prerelease }}`; draft and prerelease activity skips the job entirely rather than failing or sending a request. Every stable release is eligible, including `0.x`; there is no major-version threshold.
+`.github/workflows/discord.yml` follows the [EditorMode dev workflow](https://github.com/EltonZhang777/Blasphemous.EditorMode/blob/e3c10ca591ee58c5cb8332a2efc2b69c2d26369c/.github/workflows/discord.yml) byte-for-byte. It is independent of the release workflow, declares no workflow `name` or workflow-level `permissions`, has no checkout step, and contains one job named `discord` on `ubuntu-latest` with job-scoped `permissions: contents: read`. It is triggered only by `release` activity of type `published`. The job condition is `${{ !github.event.release.draft && !github.event.release.prerelease }}`; draft and prerelease activity skips the job entirely. Every stable release is eligible, including `0.x`; there is no major-version threshold.
 
-The job supplies `WEBHOOK_URL` from `secrets.WEBHOOK_URL`, `RELEASE_NAME` from `github.event.release.name`, and `RELEASE_URL` from `github.event.release.html_url` as job-level environment. Both inline steps are defined in the workflow itself; nothing is checked out from the release tag or executed from repository scripts.
+The job has two steps:
 
-- **Missing webhook:** `Warn Missing Webhook` runs when `env.WEBHOOK_URL == ''` and echoes `WEBHOOK_URL is not set; skipping the Discord notification.` as a workflow warning. `Notify Discord` has the complementary condition and does not run, so there is no HTTP request and the job succeeds. Only the empty string takes this branch; whitespace is treated as configured.
-- **Configured webhook:** `Notify Discord` uses Bash with `jq` and `curl`. It builds `{"content":"Release published: $RELEASE_NAME - $RELEASE_URL"}` using `jq -n --arg`, then runs `curl --silent --show-error --fail-with-body -H "Content-Type: application/json" -d "$payload" "$WEBHOOK_URL"`. The release name and URL are interpolated as supplied; there is no tag or `GitHub release` fallback, no `allowed_mentions` setting, no URL validation, no mention suppression, and no retry or custom error redaction. `curl` exits nonzero for HTTP error statuses and transport failures, failing the step and job. Never commit a real webhook value to the repository.
+- **Missing or empty webhook:** `Require Discord webhook URL` exposes `secrets.WEBHOOK_URL` as the step environment variable `WEBHOOK_URL`. Its Bash guard tests `[[ -z "$WEBHOOK_URL" ]]`, emits `::error::WEBHOOK_URL is not configured.`, and exits 1. An eligible release with a missing or empty secret therefore fails before the notification Action runs. Only the empty string takes this failure branch; whitespace is nonempty. Ineligible releases skip the whole job, including this guard.
+- **Configured webhook:** `Notify Discord` uses `step-security/github-releases-to-discord@v1.20.0` with `webhook_url: ${{ secrets.WEBHOOK_URL }}` and `footer_timestamp: true`. The workflow contains no inline `jq`, `curl`, release-name, or release-URL delivery step. The Action formats the published release as a Discord embed and sends it to the supplied webhook; footer timestamp display is enabled. Any retry, mention, link-processing, or error behavior belongs to that Action rather than a policy implemented in this workflow.
+
+At review on 2026-12-23, the requested `v1.20.0` release tag resolved to Action commit `b8f516f4513a75062eab69d0a27b0924dddd7139`. Its `action.yml` declares `webhook_url` as required, `footer_timestamp` as optional, and a Node 24 runtime executing `dist/index.js`. The workflow references the release tag as requested rather than pinning the commit SHA. The third-party Action executes on the runner and receives the webhook secret as an input; use only a trusted Action source and never commit a real webhook value to the repository.
 
 ## Verification snapshot and limits
 
-The [acceptance matrix](docs/verification/acceptance-matrix.md) records the exact CI-alignment snapshot and observed local results. The implementation commit is `f5559efdfbe34a2c496b85508c6e1ea04313091d`. Local verification passed the raw-upstream comparison and YAML/PowerShell static checks, the CRLF gate, restore, Release build with 60 warnings and 0 errors, the intentionally empty test host, and both format verification commands. A subsequent local read-only review found no P0/P1/P2 implementation defect.
+The [acceptance matrix](docs/verification/acceptance-matrix.md) records the exact snapshots and observed local and hosted results. The initial CI-alignment commit `f5559efdfbe34a2c496b85508c6e1ea04313091d` passed the raw-upstream comparison and YAML/PowerShell static checks, the CRLF gate, restore, Release build with 60 warnings and 0 errors, the intentionally empty test host, and both format verification commands. The later Discord revision `9d3bb7f1f4b36174193d21511bb21a068b6b44fe` changes only `discord.yml` and matches the referenced EditorMode file byte-for-byte.
 
-Those are local results on the alignment snapshot. They do not claim a hosted pass for an unobserved commit/event and do not claim any real tag push, GitHub release creation/edit/upload, NuGet OIDC authentication or publication, Discord HTTP delivery, deployment to a real game directory, or `Build` run on `main`. Those external operations were not run for this alignment and remain `NOT RUN`. Hosted pull-request evidence is recorded only from an actual run at its exact head.
+Those are local results on their stated snapshots. They do not claim a hosted pass for an unobserved commit/event and do not claim any real tag push, GitHub release creation/edit/upload, NuGet OIDC authentication or publication, Discord HTTP delivery, missing-webhook behavior in a hosted release job, deployment to a real game directory, or `Build` run on `main`. Those external operations were not run and remain `NOT RUN`. Hosted pull-request evidence is recorded only from an actual run at its exact head and proves only that event; a `pull_request` run does not execute the `release`-triggered Discord workflow.
