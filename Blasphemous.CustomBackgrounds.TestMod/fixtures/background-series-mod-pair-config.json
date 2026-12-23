@@ -1,0 +1,24 @@
+{
+  "fadeDuration": 0.5,
+  "series": [
+    {
+      "id": "fixture.player-mod-pair",
+      "name": "Test Player Mod Pair",
+      "candidates": "Explicit",
+      "explicitCandidates": [
+        "series_fixture_a",
+        "series_fixture_b"
+      ],
+      "selection": "Random",
+      "presentation": "OncePerDisplay"
+    }
+  ],
+  "selections": {
+    "loading": null,
+    "death": null,
+    "victory": null,
+    "arcadeIntro": null,
+    "arcadeLoading": null,
+    "arcadeDeath": null
+  }
+}

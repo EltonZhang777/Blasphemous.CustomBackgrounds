@@ -1,0 +1,24 @@
+{
+  "fadeDuration": 0.5,
+  "series": [
+    {
+      "id": "fixture.player-vanilla-pair",
+      "name": "Test Player Vanilla Pair",
+      "candidates": "Explicit",
+      "explicitCandidates": [
+        "vanilla.main-menu.0",
+        "vanilla.main-menu.1"
+      ],
+      "selection": "Random",
+      "presentation": "OncePerDisplay"
+    }
+  ],
+  "selections": {
+    "loading": null,
+    "death": null,
+    "victory": null,
+    "arcadeIntro": null,
+    "arcadeLoading": null,
+    "arcadeDeath": null
+  }
+}

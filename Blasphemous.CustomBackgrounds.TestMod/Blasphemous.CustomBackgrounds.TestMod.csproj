@@ -37,9 +37,15 @@
     <ItemGroup>
       <PluginAssemblies Include="$(TargetPath)" />
       <PluginAssemblies Include="@(TargetProjectAssemblies)" />
+      <SeriesFixtureData Include="$(MSBuildProjectDirectory)\fixtures\runtime-data\*.json" />
+      <SeriesFixtureImage Include="$(MSBuildProjectDirectory)\..\resources\data\Custom Backgrounds\test_static.png" />
+      <SeriesFixtureImage Include="$(MSBuildProjectDirectory)\..\resources\data\Custom Backgrounds\git_gud.png" />
     </ItemGroup>
     <MakeDir Directories="$(PackageStagingFolder)\plugins" />
     <Copy SourceFiles="@(PluginAssemblies)" DestinationFolder="$(PackageStagingFolder)\plugins" SkipUnchangedFiles="true" />
+    <MakeDir Directories="$(PackageStagingFolder)\data\Custom Backgrounds Test Mod" />
+    <Copy SourceFiles="@(SeriesFixtureData)" DestinationFolder="$(PackageStagingFolder)\data\Custom Backgrounds Test Mod" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(SeriesFixtureImage)" DestinationFolder="$(PackageStagingFolder)\data\Custom Backgrounds Test Mod" SkipUnchangedFiles="true" />
     <MakeDir Directories="$(MSBuildProjectDirectory)\publish" />
     <ZipDirectory SourceDirectory="$(PackageStagingFolder)" DestinationFile="$(PackageFile)" Overwrite="true" />
   </Target>

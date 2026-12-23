@@ -1,0 +1,16 @@
+{
+  "name": "series_fixture_b",
+  "textColor": "#ffd11a",
+  "fileName": "git_gud.png",
+  "localization": {
+    "en": "Kytarra Fixture B"
+  },
+  "spriteType": "Static",
+  "fitType": "FitScreenRatio",
+  "acquisitionType": "OnInitialize",
+  "blocksVanillaCounterpart": true,
+  "disablesVanillaCounterpart": true,
+  "spriteImportInfo": {
+    "PixelsPerUnit": 12
+  }
+}

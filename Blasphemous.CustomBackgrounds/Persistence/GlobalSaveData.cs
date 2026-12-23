@@ -1,4 +1,5 @@
-﻿using Newtonsoft.Json;
+using Blasphemous.CustomBackgrounds.Series;
+using Newtonsoft.Json;
 using System.Collections.Generic;
 
 namespace Blasphemous.CustomBackgrounds.Persistence;
@@ -17,6 +18,12 @@ public class GlobalSaveData
     /// List of unlocked mod backgrounds' names.
     /// </summary>
     public List<string> unlockedBackgrounds = new();
+
+    /// <summary>
+    /// Managed series choices. The legacy ordinary-background fields above remain authoritative
+    /// for manual choices, including saves written before this field existed.
+    /// </summary>
+    public BackgroundSeriesSaveData backgroundSeries = new();
 
     [JsonIgnore]
     internal bool currentIsModMainMenuBg => !string.IsNullOrEmpty(currentModMainMenuBg);

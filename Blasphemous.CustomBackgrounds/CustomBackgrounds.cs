@@ -1,10 +1,12 @@
-﻿using Blasphemous.CheatConsole;
+using Blasphemous.CheatConsole;
 using Blasphemous.CustomBackgrounds.Commands;
 using Blasphemous.CustomBackgrounds.Components.Backgrounds;
 using Blasphemous.CustomBackgrounds.Components.Map;
 using Blasphemous.CustomBackgrounds.Events;
 using Blasphemous.CustomBackgrounds.Extensions;
+using Blasphemous.CustomBackgrounds.MainMenu;
 using Blasphemous.CustomBackgrounds.Persistence;
+using Blasphemous.CustomBackgrounds.Series;
 using Blasphemous.ModdingAPI;
 using Blasphemous.ModdingAPI.Helpers;
 using Blasphemous.ModdingAPI.Persistence;
@@ -24,6 +26,7 @@ public class CustomBackgrounds : BlasMod, ISlotPersistentMod<SlotSaveData>
 {
     internal Config config;
     internal GlobalSaveData globalSaveData = new();
+    internal MainMenuBackgroundSeriesController MainMenuSeries { get; private set; }
     private int _mainMenuBgIndex;
     private static readonly string _saveFileName = @"BackgroundSaveData.json";
 
@@ -35,7 +38,7 @@ public class CustomBackgrounds : BlasMod, ISlotPersistentMod<SlotSaveData>
         get => _mainMenuBgIndex;
         set
         {
-            int numTotalBackgrounds = UnlockedMainMenuBackgrounds.Count + 4;
+            int numTotalBackgrounds = TotalMainMenuEntryCount;
             if (value < 0)
             {
                 do
@@ -68,12 +71,27 @@ public class CustomBackgrounds : BlasMod, ISlotPersistentMod<SlotSaveData>
     {
         get
         {
-            return !(MainMenuBgIndex >= 0 && MainMenuBgIndex <= 3);
+            return MainMenuBgIndex >= 4 && MainMenuBgIndex < OrdinaryMainMenuEntryCount;
         }
     }
     internal bool IsDisplayingVanillaMainMenuBg
     {
-        get => !IsDisplayingModMainMenuBg;
+        get => MainMenuBgIndex >= 0 && MainMenuBgIndex <= 3;
+    }
+    internal int OrdinaryMainMenuEntryCount => UnlockedMainMenuBackgrounds.Count + 4;
+    internal int TotalMainMenuEntryCount => OrdinaryMainMenuEntryCount + (MainMenuSeries?.AvailableEntryCount ?? 0);
+
+    /// <summary>The public, read-only state of the main menu's managed background series.</summary>
+    public BackgroundSeriesState MainMenuSeriesState =>
+        MainMenuSeries?.State ?? new BackgroundSeriesState(DisplayPosition.MainMenu, null, false, false, null);
+
+    /// <summary>
+    /// Returns the available main-menu series in selector order: built-ins, then registered,
+    /// then player-defined series. This is a read-only query and never draws or selects one.
+    /// </summary>
+    public IList<BackgroundSeriesEntry> GetAvailableMainMenuSeriesEntries()
+    {
+        return MainMenuSeries?.AvailableEntries ?? (IList<BackgroundSeriesEntry>)new List<BackgroundSeriesEntry>();
     }
 
     internal CustomBackgrounds() : base(ModInfo.MOD_ID, ModInfo.MOD_NAME, ModInfo.MOD_AUTHOR, ModInfo.MOD_VERSION) { }
@@ -116,6 +134,7 @@ public class CustomBackgrounds : BlasMod, ISlotPersistentMod<SlotSaveData>
         }
 
         SaveGlobalSave();
+        MainMenuSeries = new MainMenuBackgroundSeriesController(this);
 #if DEBUG
         StringBuilder sb = new();
         sb.AppendLine($"All backgrounds in register:");
@@ -129,14 +148,25 @@ public class CustomBackgrounds : BlasMod, ISlotPersistentMod<SlotSaveData>
 #endif
     }
 
+    /// <summary>Advances the series runtime and synchronizes any active managed menu presentation.</summary>
+    protected override void OnUpdate()
+    {
+        MainMenuSeries?.Tick();
+    }
+
     protected override void OnLevelLoaded(string oldLevel, string newLevel)
     {
         if (SceneHelper.GameSceneLoaded)
         {
+            MainMenuSeries?.OnLeaveMenuScene();
             // if displaying a mod background, store the currently displayed background's name
-            globalSaveData.currentModMainMenuBg = IsDisplayingModMainMenuBg
-                ? UnlockedMainMenuBackgrounds[ModMainMenuBgIndex].info.name
-                : "";
+            bool managedSeriesChoice = MainMenuSeries != null && MainMenuSeries.HasRememberedSeries;
+            if (!managedSeriesChoice)
+            {
+                globalSaveData.currentModMainMenuBg = IsDisplayingModMainMenuBg
+                    ? UnlockedMainMenuBackgrounds[ModMainMenuBgIndex].info.name
+                    : "";
+            }
 #if DEBUG
             // set flags of debug backgrounds to true
             Core.Events.SetFlag("custom_backgrounds_mod_debug", true);
@@ -144,7 +174,8 @@ public class CustomBackgrounds : BlasMod, ISlotPersistentMod<SlotSaveData>
         }
         else if (SceneHelper.MenuSceneLoaded)
         {
-            if (globalSaveData.currentIsModMainMenuBg)
+            bool managedSeriesChoice = MainMenuSeries != null && MainMenuSeries.HasUsableRememberedSeries;
+            if (!managedSeriesChoice && globalSaveData.currentIsModMainMenuBg)
             {
                 // restore displayed mod background according to name (because index may be changed by newly unlocked backgrounds)
                 if (!BackgroundRegister.Exists(globalSaveData.currentModMainMenuBg))
@@ -154,10 +185,21 @@ public class CustomBackgrounds : BlasMod, ISlotPersistentMod<SlotSaveData>
                 }
                 else
                 {
-                    int index = UnlockedMainMenuBackgrounds.IndexOf(UnlockedMainMenuBackgrounds.First(x => x.info.name == globalSaveData.currentModMainMenuBg));
-                    UnlockedMainMenuBackgrounds[ModMainMenuBgIndex].GameObj.SetActive(false);
-                    MainMenuBgIndex = index + 4;
-                    UnlockedMainMenuBackgrounds[ModMainMenuBgIndex].GameObj.SetActive(true);
+                    int index = UnlockedMainMenuBackgrounds.FindIndex(x => x.info.name == globalSaveData.currentModMainMenuBg);
+                    if (index < 0)
+                    {
+                        ModLog.Warn($"Saved background `{globalSaveData.currentModMainMenuBg}` is not unlocked! Using ordinary behavior.");
+                    }
+                    else
+                    {
+                        if (IsDisplayingModMainMenuBg)
+                        {
+                            UnlockedMainMenuBackgrounds[ModMainMenuBgIndex].GameObj.SetActive(false);
+                        }
+
+                        MainMenuBgIndex = index + 4;
+                        UnlockedMainMenuBackgrounds[index].GameObj.SetActive(true);
+                    }
                 }
             }
         }
@@ -165,9 +207,14 @@ public class CustomBackgrounds : BlasMod, ISlotPersistentMod<SlotSaveData>
 
     protected override void OnDispose()
     {
-        globalSaveData.currentModMainMenuBg = IsDisplayingModMainMenuBg
-            ? UnlockedMainMenuBackgrounds[ModMainMenuBgIndex].info.name
-            : "";
+        MainMenuSeries?.Shutdown();
+        bool managedSeriesChoice = MainMenuSeries != null && MainMenuSeries.HasRememberedSeries;
+        if (!managedSeriesChoice)
+        {
+            globalSaveData.currentModMainMenuBg = IsDisplayingModMainMenuBg
+                ? UnlockedMainMenuBackgrounds[ModMainMenuBgIndex].info.name
+                : "";
+        }
         SaveGlobalSave();
         ConfigHandler.Save(config);
     }

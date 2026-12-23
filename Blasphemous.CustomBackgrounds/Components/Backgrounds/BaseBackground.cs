@@ -1,4 +1,4 @@
-﻿using Blasphemous.CustomBackgrounds.Components.Animations;
+using Blasphemous.CustomBackgrounds.Components.Animations;
 using Blasphemous.CustomBackgrounds.Extensions;
 using Blasphemous.CustomBackgrounds.Patches;
 using Blasphemous.ModdingAPI;
@@ -30,6 +30,24 @@ public abstract class BaseBackground
     protected static readonly float UI_HEIGHT = 360f;
     internal bool isUnlocked = false;
     internal readonly BaseBackgroundInfo info;
+
+    /// <summary>
+    /// Whether the visual imported when this background was constructed is still available.
+    /// </summary>
+    internal bool HasValidLoadedAsset
+    {
+        get
+        {
+            if (info == null)
+            {
+                return false;
+            }
+
+            return info.spriteType == BaseBackgroundInfo.SpriteType.Static
+                ? sprite != null
+                : animationInfo != null;
+        }
+    }
 
     /// <summary>
     /// Whether a pop-up should be shown when unlocking this background

@@ -1,0 +1,16 @@
+{
+  "name": "series_fixture_a",
+  "textColor": "#ffd11a",
+  "fileName": "test_static.png",
+  "localization": {
+    "en": "Kytarra Fixture A"
+  },
+  "spriteType": "Static",
+  "fitType": "FitScreenRatio",
+  "acquisitionType": "OnInitialize",
+  "blocksVanillaCounterpart": true,
+  "disablesVanillaCounterpart": true,
+  "spriteImportInfo": {
+    "PixelsPerUnit": 12
+  }
+}

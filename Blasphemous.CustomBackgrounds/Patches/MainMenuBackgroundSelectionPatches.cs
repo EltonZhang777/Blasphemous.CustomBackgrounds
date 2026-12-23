@@ -1,15 +1,19 @@
-﻿using Blasphemous.CustomBackgrounds.Components.Backgrounds;
+using Blasphemous.CustomBackgrounds.Components.Backgrounds;
+using Blasphemous.CustomBackgrounds.MainMenu;
+using Blasphemous.CustomBackgrounds.Series;
 using Blasphemous.ModdingAPI;
 using Framework.Managers;
 using Gameplay.UI.Others.MenuLogic;
 using HarmonyLib;
+using System.Collections.Generic;
 using System.Linq;
 using UnityEngine.UI;
 
 namespace Blasphemous.CustomBackgrounds.Patches;
 
 /// <summary>
-/// Makes background selection able to scroll to modded backgrounds.
+/// Extends background selection with unlocked mod backgrounds and the currently available
+/// background series. Ordinary-to-ordinary navigation retains the original behaviour.
 /// </summary>
 [HarmonyPatch(typeof(NewMainMenu), "ProcessMoveInput")]
 class NewMainMenu_ProcessMoveInput_IndexExtension_Patch
@@ -20,18 +24,65 @@ class NewMainMenu_ProcessMoveInput_IndexExtension_Patch
         string ___soundOnMove,
         Text ___backgroundLabel)
     {
-        // disable all mod backgrounds
+        CustomBackgrounds owner = Main.CustomBackgrounds;
+        int previousIndex = owner.MainMenuBgIndex;
+        owner.MainMenuBgIndex += movingRight ? 1 : -1;
+        int newIndex = owner.MainMenuBgIndex;
+        int ordinaryCount = owner.OrdinaryMainMenuEntryCount;
+
+        if (newIndex >= ordinaryCount)
+        {
+            return MoveToSeries(
+                movingRight,
+                previousIndex,
+                newIndex,
+                ordinaryCount,
+                owner,
+                ___soundOnMove,
+                ___backgroundLabel);
+        }
+
+        MainMenuBackgroundSeriesController controller = owner.MainMenuSeries;
+        bool hadManagedPresentation = controller != null && controller.State.Active;
+        bool wasSeriesCursor = previousIndex >= ordinaryCount;
+        if (controller != null && (wasSeriesCursor || controller.HasRememberedSeries))
+        {
+            // Leaving a managed selection explicitly hands ownership back to ordinary.
+            controller.SelectOrdinaryFromSelector(newIndex);
+        }
+        else
+        {
+            // Already ordinary: only remember the manual choice; do not repeat runtime persistence.
+            controller?.RememberOrdinaryNavigation(newIndex);
+        }
+
+        // disable all mod backgrounds, as ordinary selection did before series existed
         BackgroundRegister.Backgrounds.ToList().ForEach(x => x.SetActive(false));
 
-        // if the index after moving will be pointing to a vanilla background, return to executing original method instead
-        Main.CustomBackgrounds.MainMenuBgIndex += movingRight ? 1 : -1;
-        if (Main.CustomBackgrounds.IsDisplayingVanillaMainMenuBg)
+        if (newIndex < 4)
         {
-            // special fix for border cases
-            if (Main.CustomBackgrounds.MainMenuBgIndex == 3 && __instance.bgIndex == 3)
+            if (hadManagedPresentation)
+            {
+                if (___soundOnMove != string.Empty)
+                {
+                    Core.Audio.PlayOneShot(___soundOnMove, default);
+                }
+
+                controller.PresentOrdinaryChoice();
+                return false;
+            }
+
+            // Special fixes for native selection boundaries remain unchanged for ordinary choices.
+            if (owner.MainMenuBgIndex == 3 && __instance.bgIndex == 3)
+            {
                 __instance.bgIndex = 4;
-            if (Main.CustomBackgrounds.MainMenuBgIndex == 0 && __instance.bgIndex == 0)
+            }
+
+            if (owner.MainMenuBgIndex == 0 && __instance.bgIndex == 0)
+            {
                 __instance.bgIndex = -1;
+            }
+
             PatchController.SetVanillaCounterpartActive<MainMenuBackground>(true);
             return true;
         }
@@ -42,70 +93,95 @@ class NewMainMenu_ProcessMoveInput_IndexExtension_Patch
             Core.Audio.PlayOneShot(___soundOnMove, default);
         }
 
-        // enable mod background and disable vanilla background
-        if (Main.CustomBackgrounds.UnlockedMainMenuBackgrounds[Main.CustomBackgrounds.ModMainMenuBgIndex].info.disablesVanillaCounterpart)
+        MainMenuBackground target = owner.UnlockedMainMenuBackgrounds[owner.ModMainMenuBgIndex];
+        if (hadManagedPresentation)
+        {
+            // A managed direct draw may have hidden the native layer, so restore the manual choice's counterpart.
+            PatchController.SetVanillaCounterpartActive<MainMenuBackground>(!target.info.disablesVanillaCounterpart);
+        }
+        else if (target.info.disablesVanillaCounterpart)
         {
             PatchController.SetVanillaCounterpartActive<MainMenuBackground>(false);
         }
-        Main.CustomBackgrounds.UnlockedMainMenuBackgrounds[Main.CustomBackgrounds.ModMainMenuBgIndex].SetActive(true);
 
-        // update background selection's displayed label text
-        ___backgroundLabel.text = Main.CustomBackgrounds.UnlockedMainMenuBackgrounds[Main.CustomBackgrounds.ModMainMenuBgIndex].ColoredLocalizedName;
+        target.SetActive(true);
+        ___backgroundLabel.text = target.ColoredLocalizedName;
+        return false;
+    }
+
+    private static bool MoveToSeries(
+        bool movingRight,
+        int previousIndex,
+        int newIndex,
+        int ordinaryCount,
+        CustomBackgrounds owner,
+        string soundOnMove,
+        Text backgroundLabel)
+    {
+        MainMenuBackgroundSeriesController controller = owner.MainMenuSeries;
+        IList<BackgroundSeriesEntry> entries = controller?.AvailableEntries;
+        int seriesIndex = newIndex - ordinaryCount;
+        if (entries == null || seriesIndex < 0 || seriesIndex >= entries.Count)
+        {
+            owner.MainMenuBgIndex = previousIndex;
+            controller?.ApplyCurrentLabel(backgroundLabel);
+            return false;
+        }
+
+        BackgroundSeriesEntry target = entries[seriesIndex];
+        if (previousIndex >= 0 && previousIndex < ordinaryCount)
+        {
+            controller.RememberOrdinaryNavigation(previousIndex);
+        }
+
+        if (!controller.SelectSeriesFromSelector(target.Id))
+        {
+            // The controller has already synchronized the menu with the runtime's rejected or
+            // recovery state: either the still-active old series, or ordinary visuals with a
+            // remembered but inactive selection. Do not put the cursor back on an untrusted layer.
+            return false;
+        }
+
+        if (soundOnMove != string.Empty)
+        {
+            Core.Audio.PlayOneShot(soundOnMove, default);
+        }
 
         return false;
     }
 }
 
 /// <summary>
-/// If config initialized persistent mod background, show it. 
-/// If not, update this mod's background index to vanilla index.
+/// Binds a new main menu instance to the shared runtime and restores its remembered presentation.
 /// </summary>
 [HarmonyPatch(typeof(NewMainMenu), "Awake")]
 class NewMainMenu_Awake_UpdateBackgroundIndexToModIndex_Patch
 {
-    public static bool hasExecuted = false;
-
     public static void Postfix(NewMainMenu __instance)
     {
-        if (hasExecuted)
-            return;
-
-        hasExecuted = true;
-        // if background name in save isn't valid, read from vanilla.
-        bool shouldReadVanilla = (!Main.CustomBackgrounds.globalSaveData.currentIsModMainMenuBg) || !BackgroundRegister.Exists(Main.CustomBackgrounds.globalSaveData.currentModMainMenuBg, true);
-        if (shouldReadVanilla)
-        {
-            Main.CustomBackgrounds.MainMenuBgIndex = __instance.bgIndex;
-        }
-        else
-        {
-            Main.CustomBackgrounds.MainMenuBgIndex = 4 + Main.CustomBackgrounds.UnlockedMainMenuBackgrounds.IndexOf(Main.CustomBackgrounds.UnlockedMainMenuBackgrounds.First(x => x.info.name == Main.CustomBackgrounds.globalSaveData.currentModMainMenuBg));
-#if DEBUG
-            ModLog.Warn($"Applying mod background on startup!");
-            ModLog.Warn($"Main.CustomBackgrounds.BackgroundIndex: {Main.CustomBackgrounds.MainMenuBgIndex}");
-#endif
-            // enable mod background and disable vanilla background
-            if (Main.CustomBackgrounds.UnlockedMainMenuBackgrounds[Main.CustomBackgrounds.ModMainMenuBgIndex].info.disablesVanillaCounterpart)
-            {
-                PatchController.SetVanillaCounterpartActive<MainMenuBackground>(false);
-            }
-            Main.CustomBackgrounds.UnlockedMainMenuBackgrounds[Main.CustomBackgrounds.ModMainMenuBgIndex].SetActive(true);
-        }
+        Main.CustomBackgrounds.MainMenuSeries?.OnMenuAwake(__instance);
     }
 }
 
 /// <summary>
-/// Display modded background name at background selection tab
+/// Keeps the selector label on the series display name while managed, or on the ordinary mod name.
 /// </summary>
 [HarmonyPatch(typeof(NewMainMenu), "UpdateBackgroundLabelText")]
 class NewMainMenu_UpdateBackgroundLabelText_UpdateModText_Patch
 {
     public static bool Prefix(Text ___backgroundLabel)
     {
-        if (Main.CustomBackgrounds.IsDisplayingVanillaMainMenuBg)
-            return true;
+        MainMenuBackgroundSeriesController controller = Main.CustomBackgrounds.MainMenuSeries;
+        return controller == null || !controller.TryApplySeriesOrModLabel(___backgroundLabel);
+    }
+}
 
-        ___backgroundLabel.text = Main.CustomBackgrounds.UnlockedMainMenuBackgrounds[Main.CustomBackgrounds.ModMainMenuBgIndex].ColoredLocalizedName;
-        return false;
+/// <summary>Hides managed presentation while the menu is off or fading out.</summary>
+[HarmonyPatch(typeof(NewMainMenu), "SetState")]
+class NewMainMenu_SetState_SeriesVisibility_Patch
+{
+    public static void Postfix(NewMainMenu __instance, NewMainMenu.MenuState state)
+    {
+        Main.CustomBackgrounds.MainMenuSeries?.OnMenuStateChanged(__instance, state);
     }
 }
