@@ -1,0 +1,7 @@
+{
+    "name": "probe-fit-screen",
+    "fileName": "letterbox.png",
+    "spriteType": "Static",
+    "fitType": "FitScreenRatio",
+    "spriteImportInfo": {}
+}

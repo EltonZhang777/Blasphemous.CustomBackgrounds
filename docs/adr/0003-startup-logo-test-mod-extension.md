@@ -1,0 +1,36 @@
+# Startup Logo Test Mod observation extension
+
+- Status: Accepted for the working-tree revision dated 2026-12-24
+- Date: 2026-12-24
+- Supersedes: only the deliberately empty companion, sole `STARTUP_READY` output, no-resources/no-business-API-calls, and two-DLL-only archive clauses of [ADR-0002: Companion Test Mod and Modding API 3.0.1 persistence](0002-test-mod-and-modding-api-3-persistence.md). All other decisions in that ADR remain in force.
+- Related: [ADR-0002: Startup Logo Page boundaries](0002-startup-logo-page-boundaries.md), parent issue #32, and static implementation ticket #33.
+
+## Context
+
+ADR-0002 recorded a minimally invasive launch probe: an empty `TestMod : BlasMod`, one informational `STARTUP_READY` line, and an archive containing only the companion and main plugin assemblies. That description was accurate for its revision and remains part of the historical [verification record](../verification/2026-12-23-test-mod-modding-api-3.md); it is not evidence about this revision.
+
+The maintainer-approved Startup Logo work in #32 and #33 needs observations of the actual Unity Landing page during named manual runs. A build, a unit test result, or `STARTUP_READY` alone cannot show that native text survived, which native graphics were hidden, how custom opacity followed the native prompt, or whether generated resources were released. The existing Test Mod is the only authorized real-game seam, so it is extended rather than adding production probes or a second harness.
+
+## Decisions
+
+### Seam and ownership
+
+- `Blasphemous.CustomBackgrounds.TestMod` remains a distinct `net35` BepInEx companion and `BlasMod`; its project, assembly, identity, author, display name, and version are unchanged. It remains separate from the `net48` xUnit project, which owns deterministic policy coverage.
+- The companion's `OnRegisterServices` calls the same public `ModServiceProvider.RegisterStartupLogo` entry available to any mod and uses the normal player configuration selection path. It does not add a selector UI, an enable switch, a private production API, reflection into production state, or an alternate startup policy.
+- Production code contains no test-only branch, backdoor, probe, or fixture. The companion contains no copy of Startup Logo validation, selection, preparation, lifecycle, fallback, or fade policy. It observes actual Unity objects and logs values; it does not mutate scenes, drive input, change animation timing, or declare success.
+- The probe initializes once at plugin start and persists across scenes. It logs registration outcomes and author diagnostics, the first presented native state, layer stacking, opacity samples read from the real native `CanvasGroup` and custom `Image`, native state after Landing is disabled while still alive, unload observations, and a later-frame generated-resource audit. Absence of a log means only that the observer did not record that event in that run.
+
+### Assets and archive
+
+- The package now contains the two plugin assemblies plus read-only Startup Logo verification assets under its own `data/Custom Backgrounds Test Mod/` directory. Assets are real encoded PNG files and their static declarations: fully transparent, letterboxed in each of the four fit modes, missing, non-PNG corrupt, bad-checksum, and structurally valid PNG rejected by the decoder.
+- Pure metadata cases (legacy-field warnings, duplicate ownership, and the accepted Animated contract) are not packaged as real-game media scenarios. They belong to deterministic tests and are not represented as runtime observations here. The companion likewise provides no controlled real-game valid-but-not-ready scenario: background PNG validation may begin during initialization or candidate registration, and the runtime accepts only completed work at the persistent pump's first `Update` after `Landing.Start` and before render. That race is not controlled with a delayed fixture, sleep, prefix hook, or production backdoor, so whether a particular valid asset finishes validation before that first `Update` is neither guaranteed nor observed here. Valid-but-not-ready readiness, one-shot fallback, and rejection of late completion are covered only by deterministic core rules in xUnit; actual runtime timing for that case remains unverified.
+- The companion archive remains a self-contained verification input built by its existing packaging target. Probe code and data stay outside the main distributable package and production build inputs.
+
+### Scope and evidence
+
+- This extension serves #33's static Startup Logo path. It does not implement or claim verification of the Animated path reserved for #34. Animated declarations are validated by the core and diagnosed as unsupported by the static adapter.
+- Manual runs must be named through the probe scenario tag and interpreted from the emitted Unity observations for that exact run. Local build success, archive creation, and passing unit tests are not real-game runtime evidence. No runtime observation is recorded by this ADR itself.
+
+## Consequences
+
+The Test Mod is no longer intentionally empty: it has read-only observation code, public registration calls, and packaged verification assets. Its historical launch-only verification stays valid for the earlier revision but does not describe this companion. The two-plugin archive layout and packaging path remain, the main package boundary is preserved, and any real-game verification must be reported separately with its scenario names and observed log evidence.

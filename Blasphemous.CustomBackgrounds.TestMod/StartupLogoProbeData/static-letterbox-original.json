@@ -1,0 +1,7 @@
+{
+    "name": "probe-original-resolution",
+    "fileName": "letterbox.png",
+    "spriteType": "Static",
+    "fitType": "KeepOriginalResolution",
+    "spriteImportInfo": {}
+}

@@ -12,5 +12,9 @@ internal sealed class Main : BaseUnityPlugin
     {
         _mod = new TestMod();
         Logger.LogInfo($"[{ModInfo.ModId}] STARTUP_READY");
+        UnityEngine.GameObject probeObject = new("StartupLogoStaticProbe");
+        UnityEngine.Object.DontDestroyOnLoad(probeObject);
+        StartupLogoStaticProbe probe = probeObject.AddComponent<StartupLogoStaticProbe>();
+        probe.Initialize(_mod.ProbeScenario);
     }
 }

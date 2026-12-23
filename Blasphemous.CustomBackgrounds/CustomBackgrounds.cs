@@ -1,10 +1,11 @@
-﻿using Blasphemous.CheatConsole;
+using Blasphemous.CheatConsole;
 using Blasphemous.CustomBackgrounds.Commands;
 using Blasphemous.CustomBackgrounds.Components.Backgrounds;
 using Blasphemous.CustomBackgrounds.Components.Map;
 using Blasphemous.CustomBackgrounds.Events;
 using Blasphemous.CustomBackgrounds.Extensions;
 using Blasphemous.CustomBackgrounds.Persistence;
+using Blasphemous.CustomBackgrounds.StartupLogo;
 using Blasphemous.ModdingAPI;
 using Blasphemous.ModdingAPI.Helpers;
 using Blasphemous.ModdingAPI.Persistence;
@@ -80,8 +81,8 @@ public class CustomBackgrounds : BlasMod, ISlotPersistentMod<SlotSaveData>
 
     protected override void OnInitialize()
     {
-        // initialize config
-        config = ConfigHandler.Load<Config>();
+        // Load the single startup logo selection once; malformed optional config must not abort startup.
+        StartupLogoRuntime.Instance.Initialize(this);
         LocalizationHandler.RegisterDefaultLanguage("en");
     }
 
@@ -106,6 +107,8 @@ public class CustomBackgrounds : BlasMod, ISlotPersistentMod<SlotSaveData>
 
     protected override void OnAllInitialized()
     {
+        StartupLogoRuntime.Instance.PrepareSelectedCandidate();
+
         // read save data from file
         LoadGlobalSave();
 
@@ -169,7 +172,12 @@ public class CustomBackgrounds : BlasMod, ISlotPersistentMod<SlotSaveData>
             ? UnlockedMainMenuBackgrounds[ModMainMenuBgIndex].info.name
             : "";
         SaveGlobalSave();
-        ConfigHandler.Save(config);
+        if (config != null)
+        {
+            ConfigHandler.Save(config);
+        }
+
+        StartupLogoRuntime.Instance.Dispose();
     }
 
     internal void LoadGlobalSave()
