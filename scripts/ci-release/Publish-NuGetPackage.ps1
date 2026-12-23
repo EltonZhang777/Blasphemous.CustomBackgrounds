@@ -112,7 +112,8 @@ if ($Stage -eq 'Check') {
 
 # Push receives the login action's short-lived key only through the environment.
 # dotnet nuget push reads NUGET_API_KEY itself; it is never placed in argv.
-# No duplicate-suppression flag is used: an unexpected push conflict must fail.
+# Ask the maintained client to tolerate a version that became occupied after
+# the read-only check. Only its documented duplicate result is benign below.
 $apiKey = [string] $env:NUGET_API_KEY
 if ([string]::IsNullOrWhiteSpace($apiKey)) {
     throw 'NuGet authentication failed: NUGET_API_KEY is missing or empty. This is a failure, not a skip. The GitHub draft was retained for inspection and retry.'
@@ -120,7 +121,8 @@ if ([string]::IsNullOrWhiteSpace($apiKey)) {
 
 $pushArguments = @(
     'nuget', 'push', $artifacts.NuGetPackagePath,
-    '--source', 'https://api.nuget.org/v3/index.json'
+    '--source', 'https://api.nuget.org/v3/index.json',
+    '--skip-duplicate'
 )
 try {
     $captured = Invoke-NativeCaptured -FilePath $DotNetExecutable -ArgumentList $pushArguments
@@ -141,8 +143,28 @@ if ($captured.ExitCode -ne 0) {
     throw "NuGet push failed with exit code $($captured.ExitCode). This is a failure, not a skip. The GitHub draft was retained; no automatic cleanup, deletion, or retry was attempted.$detailText"
 }
 
+# dotnet nuget push --skip-duplicate exits zero both after a fresh push and
+# after the server rejects an occupied version. Recognize the exact output
+# contracts verified against that client; anything else is not a skip and must
+# fail closed rather than being reported as delivered.
+$safeOutput = (@($safeStdout, $safeStderr) | Where-Object { -not [string]::IsNullOrEmpty($_) }) -join "`n"
+$duplicateSkipped = [regex]::IsMatch($safeOutput, '(?im)^[ \t]*Package ''.+?'' already exists at feed ''.+?''\.[ \t]*\r?$')
+$freshPushCompleted = [regex]::IsMatch($safeOutput, '(?im)^[ \t]*Your package was pushed\.[ \t]*\r?$')
+
+if ($duplicateSkipped -eq $freshPushCompleted) {
+    $outcomeDetails = @()
+    if (-not [string]::IsNullOrWhiteSpace($safeStdout)) { $outcomeDetails += $safeStdout.Trim() }
+    if (-not [string]::IsNullOrWhiteSpace($safeStderr)) { $outcomeDetails += $safeStderr.Trim() }
+    $outcomeText = if ($outcomeDetails.Count -gt 0) { " Tool output:`n$($outcomeDetails -join "`n")" } else { '' }
+    throw "NuGet push exited with code 0 but did not report a single recognized outcome. This unexpected outcome is a failure, not a skip. The GitHub draft was retained; no automatic cleanup, deletion, or retry was attempted.$outcomeText"
+}
+
 # Redact before surfacing either stream. Successful tool output is still useful
 # in the run log, but a derived credential or username must never appear there.
 if (-not [string]::IsNullOrWhiteSpace($safeStdout)) { Write-Output $safeStdout }
 if (-not [string]::IsNullOrWhiteSpace($safeStderr)) { Write-Output $safeStderr }
+if ($duplicateSkipped) {
+    Write-Warning "NuGet package $packageId version $normalizedVersion already exists on nuget.org at push time. Skipping the effective push; the existing package was not replaced and its contents were not verified against the current build. The run succeeds as an occupied-version skip. The GitHub draft release is unaffected and remains available for inspection and retry."
+    return
+}
 Write-Output "NuGet package $packageId version $normalizedVersion was pushed successfully using the short-lived OIDC key. The GitHub draft release was not modified by this stage."
