@@ -42,3 +42,8 @@ _Avoid_: Code copy, plugin series.
 **Startup Logo Page**:
 The customized presentation of the native Landing press-any-key page, in which a custom background sits behind the page's unchanged text elements and native press-any-key behavior controls dismissal.
 _Avoid_: Splash screen, startup video.
+
+## Implementation terminology
+
+**Test Mod**:
+The companion in-game `net35` plugin `Blasphemous.CustomBackgrounds.TestMod` (display name `Custom Backgrounds Test Mod`), version `0.1.0`. It is an intentionally empty `BlasMod` probe whose only output is `[Blasphemous.CustomBackgrounds.TestMod] STARTUP_READY`, packaged with the main plugin for managed real-game verification. It is distinct from `Blasphemous.CustomBackgrounds.Tests`, the `net48` xUnit host that still discovers zero tests. See [ADR-0002](docs/adr/0002-test-mod-and-modding-api-3-persistence.md).

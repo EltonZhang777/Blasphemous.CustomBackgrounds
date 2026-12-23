@@ -7,6 +7,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Blasphemous.CustomBackgroun
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Blasphemous.CustomBackgrounds.Tests", "Blasphemous.CustomBackgrounds.Tests\Blasphemous.CustomBackgrounds.Tests.csproj", "{13B624C5-CE45-4F58-9E94-426F14CA82B3}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Blasphemous.CustomBackgrounds.TestMod", "Blasphemous.CustomBackgrounds.TestMod\Blasphemous.CustomBackgrounds.TestMod.csproj", "{51063290-F506-4021-B488-1D2FDD14FDA7}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -21,6 +23,10 @@ Global
 		{13B624C5-CE45-4F58-9E94-426F14CA82B3}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{13B624C5-CE45-4F58-9E94-426F14CA82B3}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{13B624C5-CE45-4F58-9E94-426F14CA82B3}.Release|Any CPU.Build.0 = Release|Any CPU
+		{51063290-F506-4021-B488-1D2FDD14FDA7}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{51063290-F506-4021-B488-1D2FDD14FDA7}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{51063290-F506-4021-B488-1D2FDD14FDA7}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{51063290-F506-4021-B488-1D2FDD14FDA7}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

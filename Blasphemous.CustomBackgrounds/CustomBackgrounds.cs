@@ -12,20 +12,21 @@ using Framework.Managers;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using GlobalSaveData = Blasphemous.CustomBackgrounds.Persistence.GlobalSaveData;
+using SlotSaveData = Blasphemous.CustomBackgrounds.Persistence.SlotSaveData;
 
 namespace Blasphemous.CustomBackgrounds;
 
 /// <summary>
 /// Master class for CustomBackgrounds mod
 /// </summary>
-public class CustomBackgrounds : BlasMod, IPersistentMod
+public class CustomBackgrounds : BlasMod, ISlotPersistentMod<SlotSaveData>
 {
     internal Config config;
     internal GlobalSaveData globalSaveData = new();
     private int _mainMenuBgIndex;
     private static readonly string _saveFileName = @"BackgroundSaveData.json";
 
-    public string PersistentID => ModInfo.MOD_ID;
     internal EventHandler EventHandler { get; } = new();
     internal List<BaseBackground> UnlockedBackgrounds => BackgroundRegister.Backgrounds.SelectUnlocked(true).ToList();
     internal List<MainMenuBackground> UnlockedMainMenuBackgrounds => BackgroundRegister.MainMenuBackgrounds.SelectUnlocked(true).ToList();
@@ -207,17 +208,16 @@ public class CustomBackgrounds : BlasMod, IPersistentMod
         FileHandler.WriteJsonToContent(_saveFileName, globalSaveData);
     }
 
-    public SaveData SaveGame()
+    public SlotSaveData SaveSlot()
     {
         SlotSaveData result = new();
         result.modMapMarks = ModMapManager.GetCurrentMapMarksSaveData();
         return result;
     }
 
-    public void LoadGame(SaveData data)
+    public void LoadSlot(SlotSaveData slotData)
     {
-        SlotSaveData slotData = data as SlotSaveData;
-        List<ModMapMarkSaveData> markSaveData = (List<ModMapMarkSaveData>)slotData.modMapMarks.MemberwiseClone();
+        List<ModMapMarkSaveData> markSaveData = new(slotData.modMapMarks);
         ModMapManager.LoadMapMarksSaveData(markSaveData);
 #if DEBUG
         ModLog.Warn($"Loaded slot save data!");
@@ -231,7 +231,7 @@ public class CustomBackgrounds : BlasMod, IPersistentMod
 #endif
     }
 
-    public void ResetGame()
+    public void ResetSlot()
     {
         ModMapManager.ClearAllMapMarks();
 #if DEBUG
