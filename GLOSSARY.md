@@ -15,6 +15,34 @@ Closure evidence allowed only when all original ticket deliverables are complete
 
 <!-- extra-setup-matt-pocock-skills:glossary:end -->
 
+## Background series terminology
+
+**Display position**:
+One in-game context that displays a background, including the main menu, loading, death, victory, arcade intro, arcade loading, and arcade death screens. Each display position applies its own eligibility rules and keeps its own selection progress.
+_Avoid_: Background slot, location.
+
+**Background series**:
+A named rule for selecting a background from the candidates currently eligible for a display position. It fixes whether selection is random or sequential and whether the selected background remains until a timed rotation.
+_Avoid_: Background group, playlist.
+
+**Built-in series presets**:
+The three always-present, read-only background series provided for each display position: Random Vanilla Backgrounds, Random Mod Backgrounds, and Random Backgrounds.
+_Avoid_: Default series.
+
+**Player-defined series**:
+A background series authored by a player in configuration, separate from the built-in series presets and registered series.
+_Avoid_: Custom random background.
+
+**Registered series**:
+A read-only background series supplied by a mod through `BackgroundRegister`. While its registering mod is present, it can be selected from the main-menu selector and through any other series-selection channel.
+_Avoid_: Code copy, plugin series.
+
+## Startup Logo terminology
+
+**Startup Logo Page**:
+The customized presentation of the native Landing press-any-key page, in which a custom background sits behind the page's unchanged text elements and native press-any-key behavior controls dismissal.
+_Avoid_: Splash screen, startup video.
+
 ## Implementation terminology
 
 **Test Mod**:
