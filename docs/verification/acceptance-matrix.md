@@ -76,4 +76,10 @@ These are actual hosted observations from earlier exact heads, retained for the 
 
 ## Hosted validation for Discord revision
 
-To be recorded only after a normal push at an observed exact head.
+After the two commits were normally pushed to `origin/issue-5-template-baseline-migration`, [PR #15](https://github.com/EltonZhang777/Blasphemous.CustomBackgrounds/pull/15) was read back at head `264d0e670dbcb6941485accbfff82be979bdf831`:
+
+- **Run:** [Validate PR run 51260352272](https://github.com/EltonZhang777/Blasphemous.CustomBackgrounds/actions/runs/51260352272), workflow `Validate PR`, event `pull_request`, status `completed`, conclusion `success`; created `2026-12-23T05:53:13Z`, updated `2026-12-23T05:54:11Z`. Its head SHA and branch matched `264d0e670dbcb6941485accbfff82be979bdf831` and `issue-5-template-baseline-migration`.
+- **`formatting` job:** `completed` / `success`. All steps succeeded in order: `Set up job`, `Checkout Repository`, `Setup .NET`, `Resolve Projects`, `Check CRLF`, `Restore`, `Format Whitespace`, `Format Style`, `Post Setup .NET`, `Post Checkout Repository`, `Complete job`.
+- **`build-and-test` job:** `completed` / `success`. All steps succeeded in order: `Set up job`, `Checkout Repository`, `Setup .NET`, `Resolve Projects`, `Restore`, `Build`, `Test`, `Post Setup .NET`, `Post Checkout Repository`, `Complete job`. Existing source/XML-doc warnings did not fail the job.
+- **PR readback:** open, not draft, base `dev` at `cddf7658563431c3dc0cf99aa2b0e69c2a8caf9f`, head `issue-5-template-baseline-migration` at `264d0e670dbcb6941485accbfff82be979bdf831`; `mergeable: MERGEABLE`, `mergeStateStatus: CLEAN`. Both check runs named `build-and-test` and `formatting` reported `COMPLETED` / `SUCCESS`.
+- **Limit:** this is hosted pull-request validation at that exact head and event only. It does not execute the release-triggered `discord.yml`, run the third-party Action, test webhook delivery, publish anything, or approve a merge. A later documentation-only commit that records this observation is not retroactively covered by this run.
