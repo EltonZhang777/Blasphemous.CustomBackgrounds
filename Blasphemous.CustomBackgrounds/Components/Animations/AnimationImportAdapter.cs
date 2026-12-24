@@ -217,32 +217,56 @@ internal static class AnimationImportAdapter
         string fileName,
         out AnimationImportPlan plan)
     {
+        // Single replaceable configuration seam. These ceilings are explicitly unapproved
+        // development/measurement bounds, not approved release production limits (#51/#52 own those).
+        return DecodeGifForImport(
+            sourceBytes,
+            signaturePlan,
+            backgroundName,
+            fileName,
+            GifImportCeilings.CreateDevelopmentLimits(),
+            out plan);
+    }
+
+    /// <summary>
+    /// Same complete managed import path with caller-explicit controlled decoder ceilings.
+    /// Deterministic tests and later #51/#52 measurement can vary only the limits while keeping
+    /// this decoder, composition, timing policy and plan path identical to production.
+    /// </summary>
+    internal static GifDecodeResult DecodeGifForImport(
+        byte[] sourceBytes,
+        AnimationImportPlan signaturePlan,
+        string backgroundName,
+        string fileName,
+        GifDecodeLimits limits,
+        out AnimationImportPlan plan)
+    {
         plan = null;
         if (signaturePlan == null)
             throw new ArgumentNullException(nameof(signaturePlan));
         if (sourceBytes == null)
             throw new ArgumentNullException(nameof(sourceBytes));
+        if (limits == null)
+            throw new ArgumentNullException(nameof(limits));
         string context = AnimationImportPolicy.DescribeContext(backgroundName, fileName);
 
-        // Single replaceable configuration seam. These ceilings are explicitly unapproved
-        // development/measurement bounds, not release production limits (#51/#52 own those).
-        GifDecodeLimits limits = GifImportCeilings.CreateDevelopmentLimits();
         GifDecodeResult decoded = GifDecoder.Decode(sourceBytes, limits);
         if (!decoded.IsSuccess)
             throw GifImportDiagnostics.ToImportException(decoded.Error, backgroundName, fileName);
 
         try
         {
-            plan = GifAnimationImportPolicy.CreateSingleFramePlan(signaturePlan, decoded);
+            plan = GifAnimationImportPolicy.CreateGifPlan(signaturePlan, decoded);
         }
         catch (Exception exception)
         {
+            plan = null;
             throw new AnimationImportException(
                 AnimationImportFailureKind.ImageDecodeFailed,
                 backgroundName,
                 fileName,
                 null,
-                $"{context}: GIF presentation error: the managed decoder succeeded but its single composed frame could not be mapped onto the animation plan ({exception.GetType().Name}: {exception.Message}); nothing was registered.",
+                $"{context}: GIF presentation error: the managed decoder succeeded but its composed frames could not be mapped onto the animation plan ({exception.GetType().Name}: {exception.Message}); nothing was registered.",
                 exception);
         }
 
@@ -252,8 +276,10 @@ internal static class AnimationImportAdapter
     /// <summary>
     /// Thin Unity ownership shell. Pure sizing, delay mapping, upload orientation and rollback
     /// bookkeeping live in separately testable policy/lease types. The decoder result and its
-    /// index/LZW/scratch storage never leave ImportGif; the single upload copy is cleared as soon
-    /// as Unity has copied it into native texture storage and is never stored on the animation.
+    /// index/LZW/scratch storage never leave ImportGif; each frame's single upload copy is cleared
+    /// as soon as Unity has copied it into native texture storage and is never retained on the animation.
+    /// All validation, ordering, cleanup and rollback bookkeeping live in the managed assembler;
+    /// native texture/sprite calls are real Unity calls and are not exercised by xUnit.
     /// </summary>
     private static AnimationInfo CreateGifAnimation(
         GifDecodeResult decoded,
@@ -262,32 +288,71 @@ internal static class AnimationImportAdapter
         string fileName)
     {
         string context = AnimationImportPolicy.DescribeContext(backgroundName, fileName);
-        var lease = new AnimationConstructionLease<UnityEngine.Object>(DestroyUnityObject);
-        byte[] upload = null;
         try
         {
-            if (decoded.Frames.Count != 1
-                || !plan.FrameWidth.HasValue || !plan.FrameHeight.HasValue
-                || plan.FrameWidth.Value != decoded.CanvasWidth || plan.FrameHeight.Value != decoded.CanvasHeight)
-            {
-                throw new InvalidOperationException("The decoded single-frame GIF does not match its full-canvas import plan.");
-            }
+            var unityFactory = new UnityGifPresentationFactory(CreateAnimatedSpriteOptions());
+            return GifAnimationAssembler.Build<Texture2D, Sprite, AnimationInfo>(
+                decoded,
+                plan,
+                unityFactory,
+                (sprites, schedule, repetition) => new AnimationInfo(sprites, schedule, repetition));
+        }
+        catch (Exception exception)
+        {
+            if (exception is AnimationImportException)
+                throw;
 
-            GifFrame frame = decoded.Frames[0];
-            int width = decoded.CanvasWidth;
-            int height = decoded.CanvasHeight;
-            Texture2D texture = new Texture2D(width, height, TextureFormat.RGBA32, false);
-            lease.Track(texture);
-            texture.filterMode = FilterMode.Point;
+            int widthText = plan?.FrameWidth ?? decoded?.CanvasWidth ?? 0;
+            int heightText = plan?.FrameHeight ?? decoded?.CanvasHeight ?? 0;
+            int frameCountText = plan?.FrameCount ?? decoded?.Frames.Count ?? 0;
+            throw new AnimationImportException(
+                AnimationImportFailureKind.ImageDecodeFailed,
+                backgroundName,
+                fileName,
+                null,
+                $"{context}: GIF presentation error: failed to materialize the decoded {widthText}x{heightText} logical canvas as {frameCountText} full-canvas animation sprite(s) ({exception.GetType().Name}: {exception.Message}); every tentative Unity texture/sprite was destroyed and nothing was registered.",
+                exception);
+        }
+    }
 
-            upload = GifTextureUploadPolicy.CreateUnityUploadBuffer(frame);
-            texture.LoadRawTextureData(upload);
-            Array.Clear(upload, 0, upload.Length);
-            upload = null;
+    /// <summary>
+    /// Thin UnityEngine implementation of the managed assembly operations. Existing animated
+    /// background sprite options (pivot 0.5,0; 32 PPU; tight mesh; point filtering) are shared
+    /// with fixed-grid sprites. Native calls remain outside the xUnit evidence boundary.
+    /// </summary>
+    private sealed class UnityGifPresentationFactory : IGifPresentationResourceFactory<Texture2D, Sprite>
+    {
+        private readonly SpriteImportOptions options;
+
+        internal UnityGifPresentationFactory(SpriteImportOptions options)
+        {
+            this.options = options;
+        }
+
+        public Texture2D CreateTexture(int width, int height)
+        {
+            return new Texture2D(width, height, TextureFormat.RGBA32, false);
+        }
+
+        public void SetPointFilter(Texture2D texture)
+        {
+            if (options.UsePointFilter)
+                texture.filterMode = FilterMode.Point;
+        }
+
+        public void LoadRawTextureData(Texture2D texture, byte[] bottomUpRgba)
+        {
+            texture.LoadRawTextureData(bottomUpRgba);
+        }
+
+        public void ApplyTexture(Texture2D texture)
+        {
             texture.Apply(false, true);
+        }
 
-            SpriteImportOptions options = CreateAnimatedSpriteOptions();
-            Sprite sprite = Sprite.Create(
+        public Sprite CreateSprite(Texture2D texture, int width, int height)
+        {
+            return Sprite.Create(
                 texture,
                 new Rect(0f, 0f, width, height),
                 options.Pivot,
@@ -295,37 +360,16 @@ internal static class AnimationImportAdapter
                 0u,
                 options.MeshType,
                 options.Border);
-            if (sprite == null)
-            {
-                throw new InvalidOperationException(
-                    $"Sprite.Create returned null for the full {width}x{height} GIF canvas.");
-            }
-            lease.Track(sprite);
-
-            AnimationInfo constructed = new AnimationInfo(
-                new Sprite[] { sprite },
-                GifAnimationImportPolicy.CreateSingleFrameSchedule(frame),
-                GifAnimationImportPolicy.GetSingleFrameRepetition(decoded.Repetition));
-            lease.Commit();
-            return constructed;
         }
-        catch (Exception exception)
-        {
-            lease.ReleaseIfUncommitted();
-            if (upload != null)
-                Array.Clear(upload, 0, upload.Length);
-            if (exception is AnimationImportException)
-                throw;
 
-            int widthText = plan.FrameWidth ?? 0;
-            int heightText = plan.FrameHeight ?? 0;
-            throw new AnimationImportException(
-                AnimationImportFailureKind.ImageDecodeFailed,
-                backgroundName,
-                fileName,
-                null,
-                $"{context}: GIF presentation error: failed to materialize the decoded {widthText}x{heightText} logical canvas as the single animation sprite ({exception.GetType().Name}: {exception.Message}); every tentative Unity texture/sprite was destroyed and nothing was registered.",
-                exception);
+        public void DestroyTexture(Texture2D texture)
+        {
+            DestroyUnityObject(texture);
+        }
+
+        public void DestroySprite(Sprite sprite)
+        {
+            DestroyUnityObject(sprite);
         }
     }
 

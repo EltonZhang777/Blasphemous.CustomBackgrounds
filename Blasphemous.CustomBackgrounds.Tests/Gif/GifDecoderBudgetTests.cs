@@ -193,7 +193,7 @@ public class GifDecoderBudgetTests
     }
 
     [Fact]
-    public void FrameCount_AtLimitDecodes_SecondImageEitherBudgetOrExplicitUnsupported()
+    public void FrameCount_AtLimitDecodes_SecondImageWithinBudgetIsFullyComposed()
     {
         byte[] oneFrame = Builder(1, 1).GlobalPalette(RgbPalette).Frame(new byte[] { 0 }).Build();
         byte[] twoFrames = Builder(1, 1).GlobalPalette(RgbPalette).Frame(new byte[] { 0 }).Frame(new byte[] { 1 }).Build();
@@ -203,14 +203,17 @@ public class GifDecoderBudgetTests
         GifDecodeError count = AssertFailure(twoFrames, GifDecodeFailureKind.BudgetExceeded, "FrameCountExceeded", atOne);
         AssertBudget(count, GifDecodeLimit.FrameCount, "MaxFrameCount", 2, 1, 40, 1);
 
-        // With room for two descriptors, the second is a recognized but unimplemented feature,
-        // not a budget failure and not a successful one-frame partial result.
+        // With room for two descriptors, both complete logical canvases are returned in order;
+        // #49 replaces the old tracer's MultiFrameNotSupported result, never a one-frame partial.
         var atTwo = new GifDecodeLimits(1, 1, 2, 1024, 1024 * 1024);
-        GifDecodeResult unsupported = GifDecoder.Decode(twoFrames, atTwo);
-        Assert.False(unsupported.IsSuccess);
-        Assert.Equal(GifDecodeFailureKind.UnsupportedFeature, unsupported.Error.Kind);
-        Assert.Equal("MultiFrameNotSupported", unsupported.Error.Cause);
-        Assert.Empty(unsupported.Frames);
+        GifDecodeResult result = GifDecoder.Decode(twoFrames, atTwo);
+        Assert.True(result.IsSuccess, result.Error?.ToString());
+        Assert.Equal(2, result.Frames.Count);
+        Assert.Equal(new byte[] { 255, 0, 0, 255 }, result.Frames[0].CopyRgbaPixels());
+        Assert.Equal(new byte[] { 0, 255, 0, 255 }, result.Frames[1].CopyRgbaPixels());
+        Assert.Equal(GifFrameDelay.Absent, result.Frames[0].Delay);
+        Assert.Equal(GifFrameDelay.Absent, result.Frames[1].Delay);
+        Assert.Equal(GifLoopCount.Absent, result.Repetition);
     }
 
     [Fact]

@@ -284,16 +284,16 @@ public class GifDecoderMalformedTests
     }
 
     [Fact]
-    public void MultipleImages_ReturnExplicitUnsupportedFeatureWithoutPartialFirstFrame()
+    public void MultipleImages_AreFullyComposedInDisplayOrderInsteadOfTracerUnsupported()
     {
         byte[] gif = PaletteBuilder().Frame(new byte[] { 0 }).Frame(new byte[] { 1 }).Build();
 
-        GifDecodeError error = AssertFailure(gif, GifDecodeFailureKind.UnsupportedFeature, "MultiFrameNotSupported");
+        GifDecodeResult result = GifDecoder.Decode(gif, GenerousLimits());
 
-        Assert.Equal(1, error.FrameIndex);
-        Assert.Equal(40, error.EncodedByteOffset);
-        Assert.Contains("Image descriptor 2", error.Message);
-        Assert.Contains("no partial frame set", error.Message);
+        Assert.True(result.IsSuccess, result.Error?.ToString());
+        Assert.Equal(2, result.Frames.Count);
+        Assert.Equal(new byte[] { 255, 0, 0, 255 }, result.Frames[0].CopyRgbaPixels());
+        Assert.Equal(new byte[] { 0, 255, 0, 255 }, result.Frames[1].CopyRgbaPixels());
     }
 
     [Fact]

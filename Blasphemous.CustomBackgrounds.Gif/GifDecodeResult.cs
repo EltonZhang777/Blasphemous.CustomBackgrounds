@@ -14,7 +14,7 @@ public enum GifDecodeFailureKind
     DecodeOrCompositionFailed,
     /// <summary>An explicit caller limit would be exceeded; no over-limit buffer is acquired.</summary>
     BudgetExceeded,
-    /// <summary>The stream is well formed but uses a feature intentionally not implemented by this tracer.</summary>
+    /// <summary>The stream is well formed but uses a feature intentionally not implemented by this strict decoder, such as the Plain Text Extension.</summary>
     UnsupportedFeature
 }
 
@@ -213,6 +213,9 @@ public struct GifLoopCount : IEquatable<GifLoopCount>
 /// <summary>
 /// One fully composed, logical-canvas RGBA32 frame in display order. Pixels are row-major
 /// from the top row to the bottom row; each pixel is R, G, B, A in that byte order.
+/// Opaque palette pixels have alpha 255. Transparent pixels use transparent black (0,0,0,0):
+/// this includes the initially transparent canvas, skipped GCE-transparent raw indices that
+/// have no prior opaque pixel, and disposal-2 rectangles cleared between displayed frames.
 /// </summary>
 public sealed class GifFrame
 {

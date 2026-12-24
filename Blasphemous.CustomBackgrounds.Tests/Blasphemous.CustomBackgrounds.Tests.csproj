@@ -31,4 +31,9 @@
     <Reference Include="System.IO.Compression.FileSystem" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Committed provenance fixtures for pure decoder tests; see Gif/Fixtures/README.md. -->
+    <None Update="Gif\Fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

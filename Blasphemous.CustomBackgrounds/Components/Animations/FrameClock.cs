@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 
 namespace Blasphemous.CustomBackgrounds.Components.Animations;
 
@@ -61,9 +61,10 @@ internal sealed class FrameClock
 
     /// <summary>
     /// Activates the clock. A first activation starts at frame zero and schedules its next advance
-    /// from <paramref name="time"/> plus frame zero's delay. Reactivating an infinite animation
-    /// retains its frame and due time; every activation of a finite animation starts a fresh run
-    /// at frame zero with its full repetition budget. Activating an already active clock changes nothing.
+    /// from <paramref name="time"/> plus frame zero's delay. Reactivating an infinite animation,
+    /// or an interim repetition whose completion rules are pending, retains its frame and due time;
+    /// every activation of a finite animation starts a fresh run at frame zero with its full
+    /// repetition budget. Activating an already active clock changes nothing.
     /// </summary>
     /// <param name="time">Current monotonic time in seconds.</param>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="time"/> is not finite, or the derived deadline
@@ -74,7 +75,7 @@ internal sealed class FrameClock
         if (_isActive)
             return Current;
 
-        if (_repetition.IsInfinite && _hasStarted)
+        if ((_repetition.IsInfinite || _repetition.CompletionRulesPending) && _hasStarted)
         {
             _isActive = true;
             return Current;
@@ -95,7 +96,9 @@ internal sealed class FrameClock
     /// <summary>
     /// Performs one rendered update at the given monotonic time. When active and due, the clock
     /// advances at most once and schedules the next advance from <paramref name="time"/> plus the
-    /// newly displayed frame's delay. Inactive and completed clocks do not advance.
+    /// newly displayed frame's delay. A repetition with completion rules pending is previewed
+    /// endlessly without ever becoming completed; this is an interim policy until those rules
+    /// are defined. Inactive and completed clocks do not advance.
     /// </summary>
     /// <param name="time">Current monotonic time in seconds.</param>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="time"/> is not finite, or a required next deadline
@@ -116,7 +119,7 @@ internal sealed class FrameClock
             return Current;
         }
 
-        if (_repetition.IsInfinite)
+        if (_repetition.IsInfinite || _repetition.CompletionRulesPending)
         {
             double nextDeadline = ComputeDeadline(time, _schedule.GetDelaySeconds(0));
             _frameIndex = 0;

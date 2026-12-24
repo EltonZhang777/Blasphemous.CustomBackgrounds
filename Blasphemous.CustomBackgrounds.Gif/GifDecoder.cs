@@ -31,7 +31,7 @@
  *
  * Substantial modifications for Blasphemous.CustomBackgrounds.Gif: the block parser,
  * colour-table handling, LZW expansion and frame composition were rewritten as a
- * strict, allocation-bounded, pure-managed tracer. Unity textures, coroutines,
+ * strict, allocation-bounded, pure-managed multi-frame decoder. Unity textures, coroutines,
  * callbacks and logging are removed. Permissive zero padding, clipping, guessed
  * timing and ignored malformed data are deliberately not inherited. Failures are
  * structured records. The complete upstream MIT notice is in THIRD-PARTY-NOTICES.txt
@@ -44,13 +44,17 @@ using System.Globalization;
 namespace Blasphemous.CustomBackgrounds.Gif;
 
 /// <summary>
-/// Pure-managed, strict GIF87a/GIF89a single-frame tracer. The caller supplies raw bytes
+/// Pure-managed, strict GIF87a/GIF89a multi-frame decoder and compositor. The caller supplies raw bytes
 /// and every budget explicitly. No game engine, drawing library, desktop UI framework, native interop, I/O or logging is used.
+/// Each authored image produces one complete top-down row-major RGBA logical-canvas frame. The canvas starts
+/// transparent black (0,0,0,0); a GCE transparent raw index skips painting and palette lookup, preserving the
+/// prior canvas pixel, and disposal 2 clears its authored rectangle to transparent black. Disposal 3 restores
+/// the pre-draw baseline. Delays and loop repetition remain raw authored metadata, not playback policy.
 /// </summary>
 public static class GifDecoder
 {
     /// <summary>
-    /// Decodes one complete single-frame GIF within <paramref name="limits"/>.
+    /// Decodes and composes every authored image in one complete GIF within <paramref name="limits"/>.
     /// Null arguments are programming errors and throw; all content, size and decode
     /// failures return <see cref="GifDecodeResult.Error"/> without a partial frame set.
     /// </summary>
@@ -80,6 +84,7 @@ public static class GifDecoder
         internal int DelayCentiseconds;
         internal bool HasTransparentIndex;
         internal int TransparentIndex;
+        internal int DisposalMethod;
         internal int EncodedOffset;
     }
 
@@ -93,8 +98,19 @@ public static class GifDecoder
         private readonly GifDecodeLimits limits;
         private int position;
         private int imagesSeen;
+        internal int currentFrameIndex;
         private GifLoopCount repetition;
         private PendingGraphicControl? pendingControl;
+        private readonly System.Collections.Generic.List<GifFrame> decodedFrames = new System.Collections.Generic.List<GifFrame>();
+        private int previousDisposal;
+        private int previousLeft;
+        private int previousTop;
+        private int previousWidth;
+        private int previousHeight;
+        // A disposal-3 restore is either the initial transparent canvas (sentinel)
+        // or a private copy of the canvas before that frame was drawn.
+        private byte[] restorePixels;
+        internal string CurrentImageLabel => "Image " + currentFrameIndex.ToString(CultureInfo.InvariantCulture);
 
         internal Session(byte[] encodedBytes, GifDecodeLimits decodeLimits)
         {
@@ -169,7 +185,6 @@ public static class GifDecoder
                 position += globalPaletteEntries * 3;
             }
 
-            GifFrame decodedFrame = null;
             while (true)
             {
                 if (position >= bytes.Length)
@@ -193,11 +208,11 @@ public static class GifDecoder
                     {
                         Malformed("TrailingDataAfterTrailer", "The GIF trailer is at byte offset " + introducerOffset.ToString(CultureInfo.InvariantCulture) + ", but " + (bytes.Length - position).ToString(CultureInfo.InvariantCulture) + " trailing byte(s) follow it.", position);
                     }
-                    if (decodedFrame == null)
+                    if (decodedFrames.Count == 0)
                     {
                         ComposeFailure("MissingDecodedFrame", "The stream ended without a decoded frame.");
                     }
-                    return GifDecodeResult.Success(canvasWidth, canvasHeight, new GifFrame[] { decodedFrame }, repetition);
+                    return GifDecodeResult.Success(canvasWidth, canvasHeight, decodedFrames.ToArray(), repetition);
                 }
 
                 if (introducer == 0x21)
@@ -208,13 +223,12 @@ public static class GifDecoder
 
                 if (introducer == 0x2C)
                 {
-                    decodedFrame = ParseImage(
+                    ParseImage(
                         canvasWidth,
                         canvasHeight,
                         globalPaletteOffset,
                         globalPaletteEntries,
-                        introducerOffset,
-                        decodedFrame);
+                        introducerOffset);
                     continue;
                 }
 
@@ -278,7 +292,7 @@ public static class GifDecoder
                     Abort(
                         GifDecodeFailureKind.UnsupportedFeature,
                         "PlainTextExtensionUnsupported",
-                        "A Plain Text Extension (0x01) was found at byte offset " + labelOffset.ToString(CultureInfo.InvariantCulture) + "; plain-text rendering is outside the single-frame raster tracer.",
+                        "A Plain Text Extension (0x01) was found at byte offset " + labelOffset.ToString(CultureInfo.InvariantCulture) + "; plain-text rendering is not supported by this raster decoder.",
                         labelOffset,
                         imagesSeen > 0 ? (int?)(imagesSeen - 1) : null);
                     return;
@@ -328,6 +342,7 @@ public static class GifDecoder
                 DelayCentiseconds = delayLow | (delayHigh << 8),
                 HasTransparentIndex = (packed & 0x01) != 0,
                 TransparentIndex = transparentIndex,
+                DisposalMethod = disposal,
                 EncodedOffset = labelOffset
             };
         }
@@ -408,26 +423,16 @@ public static class GifDecoder
             int canvasHeight,
             int globalPaletteOffset,
             int globalPaletteEntries,
-            int introducerOffset,
-            GifFrame previouslyDecoded)
+            int introducerOffset)
         {
             int frameIndex = imagesSeen;
             imagesSeen++;
+            currentFrameIndex = frameIndex;
             if (imagesSeen > limits.MaxFrameCount)
             {
                 Exceeded(GifDecodeLimit.FrameCount, imagesSeen, limits.MaxFrameCount, frameIndex, introducerOffset);
             }
-            if (frameIndex > 0)
-            {
-                // The first frame has already been completely decoded. Do not expose or
-                // retain it: multi-frame composition belongs to a later feature ticket.
-                Abort(
-                    GifDecodeFailureKind.UnsupportedFeature,
-                    "MultiFrameNotSupported",
-                    "Image descriptor " + (frameIndex + 1).ToString(CultureInfo.InvariantCulture) + " was found at byte offset " + introducerOffset.ToString(CultureInfo.InvariantCulture) + "; this tracer supports a single image only and returns no partial frame set.",
-                    introducerOffset,
-                    frameIndex);
-            }
+            string imageLabel = "Image " + frameIndex.ToString(CultureInfo.InvariantCulture);
 
             EnsureAvailable(9, "TruncatedImageDescriptor", "The image descriptor after the separator at byte " + introducerOffset.ToString(CultureInfo.InvariantCulture) + " is incomplete.");
             int imageLeft = ReadUInt16();
@@ -461,35 +466,35 @@ public static class GifDecoder
             {
                 ComposeFailure(
                     "InvalidFrameDimensions",
-                    "Image 0 declares an empty " + imageWidth.ToString(CultureInfo.InvariantCulture) + "x" + imageHeight.ToString(CultureInfo.InvariantCulture) + " frame rectangle.",
+                    imageLabel + " declares an empty " + imageWidth.ToString(CultureInfo.InvariantCulture) + "x" + imageHeight.ToString(CultureInfo.InvariantCulture) + " frame rectangle.",
                     position,
-                    0);
+                    frameIndex);
             }
             if ((long)imageLeft + imageWidth > canvasWidth || (long)imageTop + imageHeight > canvasHeight)
             {
                 ComposeFailure(
                     "FrameRectangleOutsideCanvas",
-                    "Image 0 rectangle left=" + imageLeft.ToString(CultureInfo.InvariantCulture) + ", top=" + imageTop.ToString(CultureInfo.InvariantCulture) + ", width=" + imageWidth.ToString(CultureInfo.InvariantCulture) + ", height=" + imageHeight.ToString(CultureInfo.InvariantCulture) + " extends outside logical canvas " + canvasWidth.ToString(CultureInfo.InvariantCulture) + "x" + canvasHeight.ToString(CultureInfo.InvariantCulture) + "; clipping is not performed.",
+                    imageLabel + " rectangle left=" + imageLeft.ToString(CultureInfo.InvariantCulture) + ", top=" + imageTop.ToString(CultureInfo.InvariantCulture) + ", width=" + imageWidth.ToString(CultureInfo.InvariantCulture) + ", height=" + imageHeight.ToString(CultureInfo.InvariantCulture) + " extends outside logical canvas " + canvasWidth.ToString(CultureInfo.InvariantCulture) + "x" + canvasHeight.ToString(CultureInfo.InvariantCulture) + "; clipping is not performed.",
                     introducerOffset + 1,
-                    0);
+                    frameIndex);
             }
             if (paletteOffset < 0 || paletteEntries <= 0)
             {
                 ComposeFailure(
                     "MissingColorTable",
-                    "Image 0 has no local colour table and the GIF declares no global colour table; palette entries cannot be resolved.",
+                    imageLabel + " has no local colour table and the GIF declares no global colour table; palette entries cannot be resolved.",
                     introducerOffset,
-                    0);
+                    frameIndex);
             }
 
-            EnsureAvailable(1, "TruncatedImageData", "Image 0 ends before its LZW minimum-code-size byte.");
+            EnsureAvailable(1, "TruncatedImageData", imageLabel + " ends before its LZW minimum-code-size byte.");
             int minimumCodeSizeOffset = position;
             int minimumCodeSize = ReadByte();
             if (minimumCodeSize < 2 || minimumCodeSize > 8)
             {
                 Malformed(
                     "InvalidLzwMinimumCodeSize",
-                    "Image 0 declares LZW minimum code size " + minimumCodeSize.ToString(CultureInfo.InvariantCulture) + "; GIF raster data requires 2..8 (no clamping is applied).",
+                    imageLabel + " declares LZW minimum code size " + minimumCodeSize.ToString(CultureInfo.InvariantCulture) + "; GIF raster data requires 2..8 (no clamping is applied).",
                     minimumCodeSizeOffset);
             }
 
@@ -500,7 +505,7 @@ public static class GifDecoder
             {
                 if (scan >= bytes.Length)
                 {
-                    Malformed("TruncatedImageData", "Image 0 data sub-blocks are not terminated by a zero-length block before the input ends.", scan);
+                    Malformed("TruncatedImageData", imageLabel + " data sub-blocks are not terminated by a zero-length block before the input ends.", scan);
                 }
                 int lengthOffset = scan;
                 int subBlockLength = bytes[scan++];
@@ -510,7 +515,7 @@ public static class GifDecoder
                 {
                     Malformed(
                         "TruncatedImageData",
-                        "Image 0 data sub-block at byte " + lengthOffset.ToString(CultureInfo.InvariantCulture) + " declares " + subBlockLength.ToString(CultureInfo.InvariantCulture) + " byte(s), with only " + (bytes.Length - scan).ToString(CultureInfo.InvariantCulture) + " remaining.",
+                        imageLabel + " data sub-block at byte " + lengthOffset.ToString(CultureInfo.InvariantCulture) + " declares " + subBlockLength.ToString(CultureInfo.InvariantCulture) + " byte(s), with only " + (bytes.Length - scan).ToString(CultureInfo.InvariantCulture) + " remaining.",
                         lengthOffset);
                 }
                 scan += subBlockLength;
@@ -518,14 +523,26 @@ public static class GifDecoder
             }
             position = scan;
 
-            // This projection is evaluated with checked wide arithmetic before any
-            // canvas, index, prefix, suffix, stack, frame or result-frame buffer is acquired.
+            int disposalMethod = pendingControl.HasValue ? pendingControl.Value.DisposalMethod : 0;
+
+            // Account for every already-retained immutable output, any live disposal-3
+            // restore copy, this frame's new output (and, for disposal 3, its pre-draw
+            // restore copy), the palette-index raster and fixed LZW tables. Saturating
+            // wide arithmetic rejects an over-budget or non-representable projection
+            // before acquiring an over-budget buffer.
             long canvasBytesWide = (long)canvasWidth * (long)canvasHeight * 4L;
             long indexBytesWide = (long)imageWidth * (long)imageHeight;
-            long projectedDecodedBytes = canvasBytesWide + indexBytesWide + LzwScratchBytes;
+            long projectedDecodedBytes = SaturatingMultiply(canvasBytesWide, frameIndex);
+            if (restorePixels != null)
+                projectedDecodedBytes = SaturatingAdd(projectedDecodedBytes, canvasBytesWide);
+            projectedDecodedBytes = SaturatingAdd(projectedDecodedBytes, canvasBytesWide);
+            if (disposalMethod == 3 && frameIndex > 0 && previousDisposal != 3)
+                projectedDecodedBytes = SaturatingAdd(projectedDecodedBytes, canvasBytesWide);
+            projectedDecodedBytes = SaturatingAdd(projectedDecodedBytes, indexBytesWide);
+            projectedDecodedBytes = SaturatingAdd(projectedDecodedBytes, LzwScratchBytes);
             if (projectedDecodedBytes > limits.MaxDecodedMemoryBytes)
             {
-                Exceeded(GifDecodeLimit.DecodedMemoryBytes, projectedDecodedBytes, limits.MaxDecodedMemoryBytes, 0, dataStart);
+                Exceeded(GifDecodeLimit.DecodedMemoryBytes, projectedDecodedBytes, limits.MaxDecodedMemoryBytes, frameIndex, dataStart);
             }
             if (canvasBytesWide > int.MaxValue || indexBytesWide > int.MaxValue)
             {
@@ -533,25 +550,60 @@ public static class GifDecoder
                     "DecodedBufferNotRepresentable",
                     "The projected buffers fit the explicit memory budget (" + projectedDecodedBytes.ToString(CultureInfo.InvariantCulture) + " bytes) but exceed this runtime's single-array limit: RGBA canvas needs " + canvasBytesWide.ToString(CultureInfo.InvariantCulture) + " bytes and palette indices need " + indexBytesWide.ToString(CultureInfo.InvariantCulture) + " bytes.",
                     dataStart,
-                    0);
+                    frameIndex);
             }
 
             int canvasByteCount = (int)canvasBytesWide;
             int indexByteCount = (int)indexBytesWide;
             byte[] rgbaPixels;
             byte[] indices;
+            byte[] nextRestorePixels = null;
             try
             {
-                rgbaPixels = new byte[canvasByteCount];
+                if (frameIndex == 0)
+                {
+                    // The initial canvas is transparent black: RGBA (0,0,0,0).
+                    rgbaPixels = new byte[canvasByteCount];
+                }
+                else if (previousDisposal == 3)
+                {
+                    if (restorePixels == null)
+                    {
+                        // Disposal 3 on the first frame restores the transparent initial canvas.
+                        rgbaPixels = new byte[canvasByteCount];
+                    }
+                    else
+                    {
+                        rgbaPixels = (byte[])restorePixels.Clone();
+                        if (disposalMethod == 3)
+                            nextRestorePixels = restorePixels;
+                    }
+                }
+                else if (disposalMethod == 3)
+                {
+                    // Keep the pre-draw baseline private from both the exposed frame
+                    // and the working output that this frame will overwrite.
+                    byte[] baselineSnapshot = decodedFrames[frameIndex - 1].CopyRgbaPixels();
+                    if (previousDisposal == 2)
+                        ClearRectangle(baselineSnapshot, canvasWidth, previousLeft, previousTop, previousWidth, previousHeight);
+                    rgbaPixels = (byte[])baselineSnapshot.Clone();
+                    nextRestorePixels = baselineSnapshot;
+                }
+                else
+                {
+                    rgbaPixels = decodedFrames[frameIndex - 1].CopyRgbaPixels();
+                    if (previousDisposal == 2)
+                        ClearRectangle(rgbaPixels, canvasWidth, previousLeft, previousTop, previousWidth, previousHeight);
+                }
                 indices = new byte[indexByteCount];
             }
             catch (OutOfMemoryException exception)
             {
                 ComposeFailure(
                     "DecodedBufferAllocationFailed",
-                    "The explicit memory budget allowed " + projectedDecodedBytes.ToString(CultureInfo.InvariantCulture) + " projected bytes, but acquiring the " + canvasByteCount.ToString(CultureInfo.InvariantCulture) + "-byte RGBA canvas and " + indexByteCount.ToString(CultureInfo.InvariantCulture) + "-byte index buffer failed: " + exception.Message,
+                    "The explicit memory budget allowed " + projectedDecodedBytes.ToString(CultureInfo.InvariantCulture) + " projected bytes, but acquiring the " + canvasByteCount.ToString(CultureInfo.InvariantCulture) + "-byte RGBA/output/restore canvas buffer(s) and " + indexByteCount.ToString(CultureInfo.InvariantCulture) + "-byte index buffer failed: " + exception.Message,
                     dataStart,
-                    0);
+                    frameIndex);
                 throw;
             }
 
@@ -564,7 +616,37 @@ public static class GifDecoder
                 delay = new GifFrameDelay(pendingControl.Value.DelayCentiseconds);
             }
             pendingControl = null;
-            return new GifFrame(0, canvasWidth, canvasHeight, rgbaPixels, delay);
+            GifFrame frame = new GifFrame(frameIndex, canvasWidth, canvasHeight, rgbaPixels, delay);
+            decodedFrames.Add(frame);
+            previousDisposal = disposalMethod;
+            previousLeft = imageLeft;
+            previousTop = imageTop;
+            previousWidth = imageWidth;
+            previousHeight = imageHeight;
+            restorePixels = nextRestorePixels;
+            return frame;
+        }
+
+        private static long SaturatingAdd(long left, long right)
+        {
+            return left > long.MaxValue - right ? long.MaxValue : left + right;
+        }
+
+        private static long SaturatingMultiply(long left, long right)
+        {
+            if (left == 0 || right == 0)
+                return 0;
+            return left > long.MaxValue / right ? long.MaxValue : left * right;
+        }
+
+        private static void ClearRectangle(byte[] canvas, int canvasWidth, int left, int top, int width, int height)
+        {
+            int rowBytes = checked(width * 4);
+            for (int row = 0; row < height; row++)
+            {
+                int start = checked((int)(((long)(top + row) * canvasWidth + left) * 4L));
+                Array.Clear(canvas, start, rowBytes);
+            }
         }
 
         private void DecodeLzw(
@@ -591,7 +673,7 @@ public static class GifDecoder
                     "LzwScratchAllocationFailed",
                     "The explicit memory budget allowed the fixed " + LzwScratchBytes.ToString(CultureInfo.InvariantCulture) + "-byte LZW scratch tables, but acquiring them failed: " + exception.Message,
                     dataStart,
-                    0);
+                    currentFrameIndex);
                 throw;
             }
 
@@ -617,9 +699,9 @@ public static class GifDecoder
                     {
                         ComposeFailure(
                             "LzwTruncatedData",
-                            "Image 0 LZW data ended at encoded byte offset " + reader.EncodedOffset.ToString(CultureInfo.InvariantCulture) + " after " + writer.Count.ToString(CultureInfo.InvariantCulture) + " of " + writer.ExpectedCount.ToString(CultureInfo.InvariantCulture) + " pixel(s), without an end-of-information code.",
+                            CurrentImageLabel + " LZW data ended at encoded byte offset " + reader.EncodedOffset.ToString(CultureInfo.InvariantCulture) + " after " + writer.Count.ToString(CultureInfo.InvariantCulture) + " of " + writer.ExpectedCount.ToString(CultureInfo.InvariantCulture) + " pixel(s), without an end-of-information code.",
                             reader.EncodedOffset,
-                            0);
+                            currentFrameIndex);
                     }
                     break;
                 }
@@ -694,7 +776,7 @@ public static class GifDecoder
                 {
                     LzwFailure(
                         "LzwCodeOutOfRange",
-                        "Image 0 read undefined LZW code " + code.ToString(CultureInfo.InvariantCulture) + " at encoded byte offset " + reader.EncodedOffset.ToString(CultureInfo.InvariantCulture) + "; the next dictionary slot is " + nextCode.ToString(CultureInfo.InvariantCulture) + ", so codes above " + (nextCode - 1).ToString(CultureInfo.InvariantCulture) + " are invalid.",
+                        CurrentImageLabel + " read undefined LZW code " + code.ToString(CultureInfo.InvariantCulture) + " at encoded byte offset " + reader.EncodedOffset.ToString(CultureInfo.InvariantCulture) + "; the next dictionary slot is " + nextCode.ToString(CultureInfo.InvariantCulture) + ", so codes above " + (nextCode - 1).ToString(CultureInfo.InvariantCulture) + " are invalid.",
                         reader.EncodedOffset,
                         code,
                         nextCode - 1);
@@ -717,22 +799,22 @@ public static class GifDecoder
 
             if (!reachedEndOfInformation)
             {
-                ComposeFailure("LzwMissingEndCode", "Image 0 LZW decoding stopped without an end-of-information code.", dataStart, 0);
+                ComposeFailure("LzwMissingEndCode", CurrentImageLabel + " LZW decoding stopped without an end-of-information code.", dataStart, currentFrameIndex);
             }
             ValidateImageDataEndsImmediatelyAfterEndCode(reader);
             if (writer.Count != writer.ExpectedCount)
             {
                 ComposeFailure(
                     "LzwDecodedPixelCountMismatch",
-                    "Image 0 LZW data reached its end-of-information code after " + writer.Count.ToString(CultureInfo.InvariantCulture) + " pixel(s); the " + imageWidth.ToString(CultureInfo.InvariantCulture) + "x" + imageHeight.ToString(CultureInfo.InvariantCulture) + " image requires exactly " + writer.ExpectedCount.ToString(CultureInfo.InvariantCulture) + ".",
+                    CurrentImageLabel + " LZW data reached its end-of-information code after " + writer.Count.ToString(CultureInfo.InvariantCulture) + " pixel(s); the " + imageWidth.ToString(CultureInfo.InvariantCulture) + "x" + imageHeight.ToString(CultureInfo.InvariantCulture) + " image requires exactly " + writer.ExpectedCount.ToString(CultureInfo.InvariantCulture) + ".",
                     reader.EncodedOffset,
-                    0);
+                    currentFrameIndex);
             }
         }
 
         private void ValidateImageDataEndsImmediatelyAfterEndCode(BitCodeReader reader)
         {
-            // EOI ends the code stream, not merely the pixels this tracer happens to
+            // EOI ends the code stream, not merely the pixels this decoder happens to
             // need. Its final byte may have zero padding bits, but no nonzero padding,
             // complete unread data bytes or further image-data sub-blocks are ignored.
             if (reader.UnusedPaddingBitValue != 0)
@@ -740,7 +822,7 @@ public static class GifDecoder
                 int paddingOffset = reader.EncodedOffset - 1;
                 Malformed(
                     "LzwNonZeroPaddingBits",
-                    "Image 0 LZW end-of-information code at encoded byte offset " + paddingOffset.ToString(CultureInfo.InvariantCulture) + " leaves " + reader.UnusedPaddingBitCount.ToString(CultureInfo.InvariantCulture) + " unused padding bit(s) with nonzero value 0x" + reader.UnusedPaddingBitValue.ToString("X2", CultureInfo.InvariantCulture) + " in the final data byte; GIF LZW padding bits must be zero.",
+                    CurrentImageLabel + " LZW end-of-information code at encoded byte offset " + paddingOffset.ToString(CultureInfo.InvariantCulture) + " leaves " + reader.UnusedPaddingBitCount.ToString(CultureInfo.InvariantCulture) + " unused padding bit(s) with nonzero value 0x" + reader.UnusedPaddingBitValue.ToString("X2", CultureInfo.InvariantCulture) + " in the final data byte; GIF LZW padding bits must be zero.",
                     paddingOffset);
             }
             if (reader.UnconsumedBytesInCurrentSubBlock != 0)
@@ -748,7 +830,7 @@ public static class GifDecoder
                 int trailingOffset = reader.EncodedOffset;
                 Malformed(
                     "LzwDataAfterEndCode",
-                    "Image 0 LZW end-of-information code was decoded, but " + reader.UnconsumedBytesInCurrentSubBlock.ToString(CultureInfo.InvariantCulture) + " complete unread data byte(s) remain in the current image-data sub-block at encoded byte offset " + trailingOffset.ToString(CultureInfo.InvariantCulture) + "; excess LZW data is not ignored.",
+                    CurrentImageLabel + " LZW end-of-information code was decoded, but " + reader.UnconsumedBytesInCurrentSubBlock.ToString(CultureInfo.InvariantCulture) + " complete unread data byte(s) remain in the current image-data sub-block at encoded byte offset " + trailingOffset.ToString(CultureInfo.InvariantCulture) + "; excess LZW data is not ignored.",
                     trailingOffset);
             }
             int nextBlockOffset = reader.EncodedOffset;
@@ -759,7 +841,7 @@ public static class GifDecoder
                     : "another sub-block whose length byte is 0x" + bytes[nextBlockOffset].ToString("X2", CultureInfo.InvariantCulture);
                 Malformed(
                     "LzwExtraSubBlockAfterEndCode",
-                    "Image 0 LZW end-of-information code was decoded, but the image-data stream continues at encoded byte offset " + nextBlockOffset.ToString(CultureInfo.InvariantCulture) + " with " + found + " instead of the zero-length terminator; excess LZW sub-blocks are not ignored.",
+                    CurrentImageLabel + " LZW end-of-information code was decoded, but the image-data stream continues at encoded byte offset " + nextBlockOffset.ToString(CultureInfo.InvariantCulture) + " with " + found + " instead of the zero-length terminator; excess LZW sub-blocks are not ignored.",
                     nextBlockOffset);
             }
         }
@@ -793,9 +875,9 @@ public static class GifDecoder
                     {
                         ComposeFailure(
                             "PaletteIndexOutOfRange",
-                            "Image 0 pixel at frame column " + column.ToString(CultureInfo.InvariantCulture) + ", row " + row.ToString(CultureInfo.InvariantCulture) + " has colour-table index " + paletteIndex.ToString(CultureInfo.InvariantCulture) + "; the active palette has only " + paletteEntries.ToString(CultureInfo.InvariantCulture) + " entries.",
+                            CurrentImageLabel + " pixel at frame column " + column.ToString(CultureInfo.InvariantCulture) + ", row " + row.ToString(CultureInfo.InvariantCulture) + " has colour-table index " + paletteIndex.ToString(CultureInfo.InvariantCulture) + "; the active palette has only " + paletteEntries.ToString(CultureInfo.InvariantCulture) + " entries.",
                             paletteOffset,
-                            0);
+                            currentFrameIndex);
                     }
                     int paletteByte = paletteOffset + paletteIndex * 3;
                     int destination = destinationRowBase + column * 4;
@@ -854,7 +936,7 @@ public static class GifDecoder
 
         private void LzwFailure(string cause, string message, int offset, long observed, long allowed)
         {
-            Abort(GifDecodeFailureKind.DecodeOrCompositionFailed, cause, message, offset, 0, GifDecodeLimit.None, observed, allowed);
+            Abort(GifDecodeFailureKind.DecodeOrCompositionFailed, cause, message, offset, currentFrameIndex, GifDecodeLimit.None, observed, allowed);
         }
 
         internal void Abort(GifDecodeFailureKind kind, string cause, string message, int? offset, int? frameIndex)
@@ -936,9 +1018,9 @@ public static class GifDecoder
                 owner.Abort(
                     GifDecodeFailureKind.DecodeOrCompositionFailed,
                     "LzwOutputOverflow",
-                    "Image 0 LZW output exceeded its expected " + ExpectedCount.ToString(CultureInfo.InvariantCulture) + " pixel(s) (palette index " + value.ToString(CultureInfo.InvariantCulture) + " at encoded data starting " + dataStart.ToString(CultureInfo.InvariantCulture) + ", " + dataBytes.ToString(CultureInfo.InvariantCulture) + " data byte(s)); extra pixels are not silently discarded.",
+                    owner.CurrentImageLabel + " LZW output exceeded its expected " + ExpectedCount.ToString(CultureInfo.InvariantCulture) + " pixel(s) (palette index " + value.ToString(CultureInfo.InvariantCulture) + " at encoded data starting " + dataStart.ToString(CultureInfo.InvariantCulture) + ", " + dataBytes.ToString(CultureInfo.InvariantCulture) + " data byte(s)); extra pixels are not silently discarded.",
                     dataStart,
-                    0);
+                    owner.currentFrameIndex);
             }
 
             int outputRow = Count / width;
@@ -950,9 +1032,9 @@ public static class GifDecoder
                 owner.Abort(
                     GifDecodeFailureKind.DecodeOrCompositionFailed,
                     "IndexPlacementOutOfRange",
-                    "Image 0 LZW output pixel " + Count.ToString(CultureInfo.InvariantCulture) + " mapped outside its " + width.ToString(CultureInfo.InvariantCulture) + "x" + height.ToString(CultureInfo.InvariantCulture) + " index image.",
+                    owner.CurrentImageLabel + " LZW output pixel " + Count.ToString(CultureInfo.InvariantCulture) + " mapped outside its " + width.ToString(CultureInfo.InvariantCulture) + "x" + height.ToString(CultureInfo.InvariantCulture) + " index image.",
                     dataStart,
-                    0);
+                    owner.currentFrameIndex);
             }
             indices[outputRow * width + column] = value;
             Count++;

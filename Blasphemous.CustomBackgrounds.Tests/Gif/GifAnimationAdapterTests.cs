@@ -158,11 +158,14 @@ public class GifAnimationAdapterTests
 
         Assert.Equal(4096, limits.MaxCanvasWidth);
         Assert.Equal(4096, limits.MaxCanvasHeight);
-        Assert.Equal(1, limits.MaxFrameCount);
+        // #49 raises only this explicitly unapproved development ceiling so controlled
+        // multi-frame imports traverse the real path; it is not an approved product value.
+        Assert.Equal(256, limits.MaxFrameCount);
         Assert.Equal(16L * 1024L * 1024L, limits.MaxEncodedInputBytes);
         Assert.Equal(128L * 1024L * 1024L, limits.MaxDecodedMemoryBytes);
         // The actual managed imports exercise these values at the boundary: see the 4097-pixel
-        // canvas and two-frame cases below. No runtime switch changes the decoder or its limits.
+        // canvas case below and the multi-frame success case. No runtime switch changes the
+        // decoder or its limits, and explicit controlled limits use the same managed path.
     }
 
     [Fact]
@@ -248,25 +251,23 @@ public class GifAnimationAdapterTests
     }
 
     [Fact]
-    public void ActualManagedImport_SecondFrameAtDevelopmentCountCeiling_IsBudgetNotSilentSingleFrameSuccess()
+    public void ActualManagedImport_MultiFrameTraversesDevelopmentPathInsteadOfTracerSingleFrameLimit()
     {
         byte[] gif = Builder(1, 1).GlobalPalette(RgbPalette)
             .Frame(new byte[] { 0 }).Frame(new byte[] { 1 }).Build();
 
-        AnimationImportException error = Assert.Throws<AnimationImportException>(
-            () => AnimationImportAdapter.DecodeGifForImport(gif, SignaturePlan(gif), BackgroundName, FileName, out _));
+        GifDecodeResult decoded = AnimationImportAdapter.DecodeGifForImport(
+            gif, SignaturePlan(gif), BackgroundName, FileName, out AnimationImportPlan plan);
 
-        Assert.Equal(AnimationImportFailureKind.GifBudgetExceeded, error.FailureKind);
-        Assert.Equal(GifDecodeFailureKind.BudgetExceeded, error.GifError.Kind);
-        Assert.Equal("FrameCountExceeded", error.GifError.Cause);
-        Assert.Equal(GifDecodeLimit.FrameCount, error.GifError.Limit);
-        Assert.Equal(2L, error.GifError.ObservedValue);
-        Assert.Equal(1L, error.GifError.AllowedValue);
-        Assert.Equal(1, error.GifError.FrameIndex);
-        Assert.Contains("frame index 1", error.Message);
-        Assert.Contains("budget MaxFrameCount, observed 2, allowed 1", error.Message);
-        Assert.Contains(BackgroundName, error.Message);
-        Assert.Contains(FileName, error.Message);
+        Assert.True(decoded.IsSuccess);
+        Assert.Equal(2, decoded.Frames.Count);
+        Assert.Equal(2, plan.FrameCount);
+        Assert.Equal(1, plan.FrameWidth);
+        Assert.Equal(1, plan.FrameHeight);
+        Assert.Equal(0.1f, plan.SecondsPerFrame);
+        Assert.Equal(GifLoopCount.Absent, decoded.Repetition);
+        Assert.Equal(GifFrameDelay.Absent, decoded.Frames[0].Delay);
+        Assert.Equal(GifFrameDelay.Absent, decoded.Frames[1].Delay);
     }
 
     [Fact]
@@ -440,7 +441,7 @@ public class GifAnimationAdapterTests
                 new GifDecodeLimits(2, 1, 1, 1024, 1024 * 1024)).Error;
         else
             decoderError = GifDecoder.Decode(
-                Builder(1, 1).GlobalPalette(RgbPalette).Frame(new byte[] { 0 }).Frame(new byte[] { 1 }).Build(),
+                Builder(1, 1).GlobalPalette(RgbPalette).Frame(new byte[] { 0 }).Raw(0x21, 0x01).Build(),
                 GenerousLimits()).Error;
 
         AnimationImportException error = GifImportDiagnostics.ToImportException(decoderError, BackgroundName, FileName);

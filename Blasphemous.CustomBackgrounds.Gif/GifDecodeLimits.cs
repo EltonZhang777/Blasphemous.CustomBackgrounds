@@ -21,9 +21,13 @@ public sealed class GifDecodeLimits
     public long MaxEncodedInputBytes { get; }
 
     /// <summary>
-    /// Maximum projected managed memory for this single-frame tracer: the RGBA canvas,
-    /// the palette-index working image, and the fixed LZW scratch tables.
-    /// Caller-owned copies are not part of this decoder-local measurement.
+    /// Maximum projected managed memory for one decode operation. On success this accounts
+    /// cumulatively for retained complete RGBA logical-canvas frames plus the working buffers
+    /// needed for the current image: decoded indices, fixed LZW scratch tables, and any
+    /// pre-disposal restore snapshot / provisional output canvas. The check happens before
+    /// acquiring an over-budget buffer. Caller-owned pixel copies, Unity upload arrays,
+    /// textures/sprites, runtime/GC overhead and full process peak memory are outside this
+    /// decoder-local projection; caller sizing and complete peak accounting are separate work.
     /// </summary>
     public long MaxDecodedMemoryBytes { get; }
 

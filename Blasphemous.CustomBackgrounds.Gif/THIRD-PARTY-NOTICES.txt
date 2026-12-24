@@ -1,5 +1,5 @@
 Blasphemous.CustomBackgrounds.Gif contains an extensively modified, pure-managed
-GIF parser and single-frame LZW decoder adapted from WestHillApps/UniGif.
+GIF parser, multi-frame LZW decoder and canvas compositor adapted from WestHillApps/UniGif.
 
 Upstream source: https://github.com/WestHillApps/UniGif
 Upstream revision: 95a7610cd667fa9f36de204f8dc46c07f4de2e6c
@@ -12,8 +12,9 @@ was adapted into the namespace Blasphemous.CustomBackgrounds.Gif. Unity Texture2
 coroutine, callback and logging ownership were removed. The adapter is strict:
 it replaces permissive padding, clipping and ignored errors with validated bounds,
 budgets checked before allocation, explicit failure records and a read-only result
-contract with defensively copied pixels. Multi-frame animation and timing policy are
-intentionally outside this tracer. The original MIT licence follows in full and applies
+contract with defensively copied pixels. The decoder returns complete logical-canvas
+RGBA frames with raw authored metadata; intrinsic timing and playback policy live in
+the Mod, not in this decoder. The original MIT licence follows in full and applies
 to the adapted work.
 
 MIT License
