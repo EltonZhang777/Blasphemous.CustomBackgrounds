@@ -3,6 +3,19 @@ using System.Collections.Generic;
 
 namespace Blasphemous.CustomBackgrounds.Series;
 
+/// <summary>Detailed outcome of repairing presentation overwritten by native UI.</summary>
+internal enum BackgroundSeriesReapplyResult
+{
+    /// <summary>There is no visible, active managed candidate to re-emit.</summary>
+    NotDisplayed,
+
+    /// <summary>The same visible candidate was re-emitted with a newer session version.</summary>
+    Replayed,
+
+    /// <summary>The display failed; lifetime and progress were dropped and ordinary was restored.</summary>
+    ReplayFailed
+}
+
 /// <summary>
 /// Owns background-series definitions, candidate eligibility, random selection, per-position
 /// progress, presentation handoff and persistence. It has no Unity or game-loop dependency.
@@ -17,6 +30,7 @@ public sealed class BackgroundSeriesRuntime
         internal bool IsVisible;
         internal string PreviousCandidateId;
         internal string DisplayedCandidateId;
+        internal bool DisplayedCandidateIsOriginal;
         internal long SessionVersion;
     }
 
@@ -51,6 +65,7 @@ public sealed class BackgroundSeriesRuntime
             IsVisible = source.IsVisible,
             PreviousCandidateId = source.PreviousCandidateId,
             DisplayedCandidateId = source.DisplayedCandidateId,
+            DisplayedCandidateIsOriginal = source.DisplayedCandidateIsOriginal,
             SessionVersion = source.SessionVersion
         };
     }
@@ -63,6 +78,7 @@ public sealed class BackgroundSeriesRuntime
         target.IsVisible = source.IsVisible;
         target.PreviousCandidateId = source.PreviousCandidateId;
         target.DisplayedCandidateId = source.DisplayedCandidateId;
+        target.DisplayedCandidateIsOriginal = source.DisplayedCandidateIsOriginal;
         target.SessionVersion = source.SessionVersion;
     }
 
@@ -249,6 +265,7 @@ public sealed class BackgroundSeriesRuntime
                 state.LifetimeActive = false;
                 state.PreviousCandidateId = null;
                 state.DisplayedCandidateId = null;
+                state.DisplayedCandidateIsOriginal = false;
                 RestoreOrdinaryPresentation(position, state, true);
             }
             else
@@ -269,10 +286,14 @@ public sealed class BackgroundSeriesRuntime
 
     /// <summary>
     /// Ends series selection, clears progress and persists ordinary as the newest effective choice.
-    /// A visible managed visual is restored directly; clearing an already ordinary position still
-    /// persists ordinary, as required for explicit selector/API handoff, but causes no visual change.
+    /// Persistence happens before the in-memory transition: a failed write leaves the active series
+    /// and its presentation untouched so callers can roll back an ordinary navigation as one unit.
+    /// A visible managed visual is restored directly after success; clearing an already ordinary
+    /// position still persists ordinary, as required for explicit selector/API handoff, but causes
+    /// no visual change.
     /// </summary>
-    public void ClearSeries(DisplayPosition position)
+    /// <returns>True when the ordinary snapshot was persisted (and, if selected, cleared).</returns>
+    public bool ClearSeries(DisplayPosition position)
     {
         EnsurePosition(position);
         PositionState state = _positions[position];
@@ -292,22 +313,28 @@ public sealed class BackgroundSeriesRuntime
             snapshot.Positions[PositionKey(position)].EffectiveSeriesId = "";
         }
 
-        TrySave(snapshot);
+        if (!TrySave(snapshot))
+        {
+            return false;
+        }
+
         if (!hadSelection)
         {
-            return;
+            return true;
         }
 
         state.EffectiveId = null;
         state.LifetimeActive = false;
         state.PreviousCandidateId = null;
         RestoreManaged(position, state);
+        return true;
     }
 
     /// <summary>An ordinary manual selector choice. It ends series ownership without touching legacy save fields.</summary>
-    public void SelectOrdinaryFromSelector(DisplayPosition position)
+    /// <returns>The persistence result of <see cref="ClearSeries"/>.</returns>
+    public bool SelectOrdinaryFromSelector(DisplayPosition position)
     {
-        ClearSeries(position);
+        return ClearSeries(position);
     }
 
     /// <summary>
@@ -357,6 +384,7 @@ public sealed class BackgroundSeriesRuntime
             state.LifetimeActive = false;
             state.PreviousCandidateId = null;
             state.DisplayedCandidateId = null;
+            state.DisplayedCandidateIsOriginal = false;
             RestoreOrdinaryPresentation(position, state, true);
             return false;
         }
@@ -395,6 +423,60 @@ public sealed class BackgroundSeriesRuntime
         }
 
         RestoreManaged(position, state);
+    }
+
+    /// <summary>
+    /// Re-emits the already displayed candidate without drawing again. This is only for repairing
+    /// presentation overwritten by native UI (for example its Back handler): it does not consult
+    /// random, change progress or anti-repeat memory, or persist anything. If the display port
+    /// fails, the presentation is untrusted: progress and the armed lifetime are dropped, the
+    /// remembered identity is retained, and ordinary visuals are restored without an automatic retry.
+    /// </summary>
+    public bool ReapplyCurrentPresentation(DisplayPosition position)
+    {
+        return ReapplyCurrentPresentationDetailed(position) == BackgroundSeriesReapplyResult.Replayed;
+    }
+
+    internal BackgroundSeriesReapplyResult ReapplyCurrentPresentationDetailed(DisplayPosition position)
+    {
+        EnsurePosition(position);
+        PositionState state = _positions[position];
+        if (!state.IsVisible
+            || !state.LifetimeActive
+            || state.DisplayedCandidateId == null)
+        {
+            return BackgroundSeriesReapplyResult.NotDisplayed;
+        }
+
+        string candidateId = state.DisplayedCandidateId;
+        bool isOriginal = state.DisplayedCandidateIsOriginal;
+        long nextVersion = state.SessionVersion + 1;
+        BackgroundSeriesDisplayInstruction instruction = new(
+            BackgroundSeriesDisplayAction.ShowDirect,
+            position,
+            candidateId,
+            isOriginal,
+            nextVersion);
+        try
+        {
+            _display.Apply(instruction);
+        }
+        catch (Exception exception)
+        {
+            // Reserve the failed version even though the armed lifetime is gone, so any recovery
+            // instruction (and a later explicit retry) is strictly newer than the failed repaint.
+            state.SessionVersion = nextVersion;
+            state.LifetimeActive = false;
+            state.PreviousCandidateId = null;
+            state.DisplayedCandidateId = null;
+            state.DisplayedCandidateIsOriginal = false;
+            _diagnostics.Error($"Display port failed to reapply the current presentation at {position}: {exception.Message}");
+            RestoreOrdinaryPresentation(position, state, true);
+            return BackgroundSeriesReapplyResult.ReplayFailed;
+        }
+
+        state.SessionVersion = nextVersion;
+        return BackgroundSeriesReapplyResult.Replayed;
     }
 
     /// <summary>
@@ -859,6 +941,7 @@ public sealed class BackgroundSeriesRuntime
         state.SessionVersion = nextVersion;
         state.PreviousCandidateId = selected.Id;
         state.DisplayedCandidateId = selected.Id;
+        state.DisplayedCandidateIsOriginal = selected.IsOriginal;
         return DrawOutcome.Presented;
     }
 
@@ -883,6 +966,7 @@ public sealed class BackgroundSeriesRuntime
 
         long nextVersion = state.SessionVersion + 1;
         state.DisplayedCandidateId = null;
+        state.DisplayedCandidateIsOriginal = false;
         state.SessionVersion = nextVersion;
         try
         {

@@ -1,19 +1,19 @@
-using Blasphemous.CustomBackgrounds.Components.Backgrounds;
 using Blasphemous.CustomBackgrounds.MainMenu;
 using Blasphemous.CustomBackgrounds.Series;
 using Blasphemous.ModdingAPI;
 using Framework.Managers;
 using Gameplay.UI.Others.MenuLogic;
 using HarmonyLib;
+using System;
 using System.Collections.Generic;
-using System.Linq;
 using UnityEngine.UI;
 
 namespace Blasphemous.CustomBackgrounds.Patches;
 
 /// <summary>
 /// Extends background selection with unlocked mod backgrounds and the currently available
-/// background series. Ordinary-to-ordinary navigation retains the original behaviour.
+/// background series. Every ordinary target is resolved and presented explicitly from the owner's
+/// cursor; the native relative original-only move must never run against a stale native index.
 /// </summary>
 [HarmonyPatch(typeof(NewMainMenu), "ProcessMoveInput")]
 class NewMainMenu_ProcessMoveInput_IndexExtension_Patch
@@ -25,113 +25,66 @@ class NewMainMenu_ProcessMoveInput_IndexExtension_Patch
         Text ___backgroundLabel)
     {
         CustomBackgrounds owner = Main.CustomBackgrounds;
-        int previousIndex = owner.MainMenuBgIndex;
-        owner.MainMenuBgIndex += movingRight ? 1 : -1;
-        int newIndex = owner.MainMenuBgIndex;
-        int ordinaryCount = owner.OrdinaryMainMenuEntryCount;
-
-        if (newIndex >= ordinaryCount)
-        {
-            return MoveToSeries(
-                movingRight,
-                previousIndex,
-                newIndex,
-                ordinaryCount,
-                owner,
-                ___soundOnMove,
-                ___backgroundLabel);
-        }
-
         MainMenuBackgroundSeriesController controller = owner.MainMenuSeries;
-        bool hadManagedPresentation = controller != null && controller.State.Active;
-        bool wasSeriesCursor = previousIndex >= ordinaryCount;
-        if (controller != null && (wasSeriesCursor || controller.HasRememberedSeries))
+        if (controller == null)
         {
-            // Leaving a managed selection explicitly hands ownership back to ordinary.
-            controller.SelectOrdinaryFromSelector(newIndex);
-        }
-        else
-        {
-            // Already ordinary: only remember the manual choice; do not repeat runtime persistence.
-            controller?.RememberOrdinaryNavigation(newIndex);
-        }
-
-        // disable all mod backgrounds, as ordinary selection did before series existed
-        BackgroundRegister.Backgrounds.ToList().ForEach(x => x.SetActive(false));
-
-        if (newIndex < 4)
-        {
-            if (hadManagedPresentation)
-            {
-                if (___soundOnMove != string.Empty)
-                {
-                    Core.Audio.PlayOneShot(___soundOnMove, default);
-                }
-
-                controller.PresentOrdinaryChoice();
-                return false;
-            }
-
-            // Special fixes for native selection boundaries remain unchanged for ordinary choices.
-            if (owner.MainMenuBgIndex == 3 && __instance.bgIndex == 3)
-            {
-                __instance.bgIndex = 4;
-            }
-
-            if (owner.MainMenuBgIndex == 0 && __instance.bgIndex == 0)
-            {
-                __instance.bgIndex = -1;
-            }
-
-            PatchController.SetVanillaCounterpartActive<MainMenuBackground>(true);
             return true;
         }
 
-        // play GUI audio
-        if (___soundOnMove != string.Empty)
+        try
         {
-            Core.Audio.PlayOneShot(___soundOnMove, default);
-        }
+            MainMenuSelectorMove move = MainMenuSelectorNavigation.Resolve(
+                owner.MainMenuBgIndex,
+                movingRight,
+                owner.OrdinaryMainMenuEntryCount,
+                controller.SelectorSeriesEntryCount);
+            if (move.IsSeries)
+            {
+                return MoveToSeries(
+                    move,
+                    owner,
+                    controller,
+                    ___soundOnMove,
+                    ___backgroundLabel);
+            }
 
-        MainMenuBackground target = owner.UnlockedMainMenuBackgrounds[owner.ModMainMenuBgIndex];
-        if (hadManagedPresentation)
-        {
-            // A managed direct draw may have hidden the native layer, so restore the manual choice's counterpart.
-            PatchController.SetVanillaCounterpartActive<MainMenuBackground>(!target.info.disablesVanillaCounterpart);
+            controller.NavigateOrdinaryFromSelector(move, ___soundOnMove);
+            return false;
         }
-        else if (target.info.disablesVanillaCounterpart)
+        catch (Exception exception)
         {
-            PatchController.SetVanillaCounterpartActive<MainMenuBackground>(false);
+            // Input handlers run inside the game's update loop. Persistence and presentation
+            // callbacks already diagnose their own failures; this is the final containment
+            // boundary, and the native relative move must never run after an extension failure.
+            controller.ReportSelectorInputFailure(exception);
+            return false;
         }
-
-        target.SetActive(true);
-        ___backgroundLabel.text = target.ColoredLocalizedName;
-        return false;
     }
 
     private static bool MoveToSeries(
-        bool movingRight,
-        int previousIndex,
-        int newIndex,
-        int ordinaryCount,
+        MainMenuSelectorMove move,
         CustomBackgrounds owner,
+        MainMenuBackgroundSeriesController controller,
         string soundOnMove,
         Text backgroundLabel)
     {
-        MainMenuBackgroundSeriesController controller = owner.MainMenuSeries;
-        IList<BackgroundSeriesEntry> entries = controller?.AvailableEntries;
-        int seriesIndex = newIndex - ordinaryCount;
+        IList<BackgroundSeriesEntry> entries = controller.AvailableEntries;
+        int seriesIndex = move.EntryIndex;
         if (entries == null || seriesIndex < 0 || seriesIndex >= entries.Count)
         {
-            owner.MainMenuBgIndex = previousIndex;
-            controller?.ApplyCurrentLabel(backgroundLabel);
+            owner.MainMenuBgIndex = move.PreviousCursor;
+            controller.ApplyCurrentLabel(backgroundLabel);
             return false;
         }
 
         BackgroundSeriesEntry target = entries[seriesIndex];
-        if (previousIndex >= 0 && previousIndex < ordinaryCount)
+        if (move.PreviousCursor >= 0
+            && move.PreviousCursor < move.OrdinaryEntryCount
+            && !controller.RememberOrdinaryBeforeSeries(move.PreviousCursor))
         {
-            controller.RememberOrdinaryNavigation(previousIndex);
+            // The non-authoritative ordinary preference could not be persisted. Abort before
+            // series selection so neither the runtime nor the visible menu changes.
+            return false;
         }
 
         if (!controller.SelectSeriesFromSelector(target.Id))
@@ -142,12 +95,22 @@ class NewMainMenu_ProcessMoveInput_IndexExtension_Patch
             return false;
         }
 
-        if (soundOnMove != string.Empty)
+        if (!string.IsNullOrEmpty(soundOnMove))
         {
             Core.Audio.PlayOneShot(soundOnMove, default);
         }
 
         return false;
+    }
+}
+
+/// <summary>Reopening the chooser restores the complete ordinary-plus-series ring.</summary>
+[HarmonyPatch(typeof(NewMainMenu), "ShowChooseBackground")]
+class NewMainMenu_ShowChooseBackground_SeriesRing_Patch
+{
+    public static void Postfix()
+    {
+        Main.CustomBackgrounds.MainMenuSeries?.OnChooseBackgroundOpened();
     }
 }
 
@@ -183,5 +146,31 @@ class NewMainMenu_SetState_SeriesVisibility_Patch
     public static void Postfix(NewMainMenu __instance, NewMainMenu.MenuState state)
     {
         Main.CustomBackgrounds.MainMenuSeries?.OnMenuStateChanged(__instance, state);
+    }
+}
+
+/// <summary>
+/// The game's Back input handler reloads and repaints its saved ordinary original. Adopt that
+/// ordinary baseline, then reapply only the runtime's already displayed direct instruction.
+/// </summary>
+[HarmonyPatch(typeof(NewMainMenu), "ProcessBackInput")]
+class NewMainMenu_ProcessBackInput_SeriesPresentation_Patch
+{
+    public static void Postfix(NewMainMenu __instance)
+    {
+        Main.CustomBackgrounds.MainMenuSeries?.OnNativeBackCompleted(__instance);
+    }
+}
+
+/// <summary>
+/// Native ShowMenu calls SetState(MENU) and then repaints its own background. Reapply only the
+/// runtime's displayed candidate after the native repaint for original, custom and mod branches.
+/// </summary>
+[HarmonyPatch(typeof(NewMainMenu), "ShowMenu")]
+class NewMainMenu_ShowMenu_SeriesPresentation_Patch
+{
+    public static void Postfix(NewMainMenu __instance)
+    {
+        Main.CustomBackgrounds.MainMenuSeries?.OnNativeMenuShown(__instance);
     }
 }

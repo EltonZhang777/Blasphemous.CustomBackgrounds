@@ -1,4 +1,5 @@
-﻿using Blasphemous.ModdingAPI.Files;
+using Blasphemous.ModdingAPI.Files;
+using System;
 using UnityEngine;
 
 namespace Blasphemous.CustomBackgrounds.Components.Backgrounds;
@@ -28,9 +29,20 @@ public class MainMenuBackground : BaseBackground
     /// <inheritdoc/>
     protected internal override void SetGameObjectLayer()
     {
-        Transform targetTransform = GameObject.Find($"Game UI/Content/UI_MAINMENU/Menu").transform;
+        Transform targetTransform = GameObject.Find("Game UI/Content/UI_MAINMENU/Menu")?.transform;
+        if (targetTransform == null)
+        {
+            throw new InvalidOperationException("Cannot layer a mod main menu background without the live Menu transform.");
+        }
+
         gameObj.transform.SetParent(targetTransform, false);
-        int index = GameObject.Find($"Game UI/Content/UI_MAINMENU/Menu/StaticBackground").transform.GetSiblingIndex();
+        Transform staticBackground = targetTransform.Find("StaticBackground");
+        if (staticBackground == null)
+        {
+            throw new InvalidOperationException("Cannot layer a mod main menu background because the Menu transform has no StaticBackground child.");
+        }
+
+        int index = staticBackground.GetSiblingIndex();
         gameObj.transform.SetSiblingIndex(info.blocksVanillaCounterpart
             ? index + 1
             : index - 1);

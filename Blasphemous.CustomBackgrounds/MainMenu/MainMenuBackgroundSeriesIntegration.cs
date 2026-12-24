@@ -3,6 +3,7 @@ using Blasphemous.CustomBackgrounds.Patches;
 using Blasphemous.CustomBackgrounds.Persistence;
 using Blasphemous.CustomBackgrounds.Series;
 using Blasphemous.ModdingAPI;
+using Framework.Managers;
 using Gameplay.UI.Others.MenuLogic;
 using Newtonsoft.Json;
 using System;
@@ -165,18 +166,23 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
     private readonly CustomBackgrounds _owner;
     private readonly BackgroundSeriesRuntime _runtime;
     private readonly MainMenuSeriesDiagnostics _diagnostics;
+    private readonly NativeBackgroundIndexGuard _nativeIndexGuard = new();
+    private readonly MainMenuOrdinarySelectionState _ordinarySelection;
+    private readonly MainMenuOrdinaryNavigator _ordinaryNavigator;
+    private readonly MainMenuBackRecovery _backRecovery;
     private NewMainMenu _menu;
     private MainMenuSeriesVisibilityWatcher _watcher;
     private bool _visible;
     private bool _shutDown;
-    private bool _ordinarySnapshotInitialized;
-    private bool _suppressOrdinaryRestore;
-    private string _ordinaryBackgroundName = "";
-    private int _ordinaryVanillaIndex;
+    private int _ordinaryRestoreSuppressionDepth;
+    private bool _ordinaryOnlyAfterBack;
 
     internal MainMenuBackgroundSeriesController(CustomBackgrounds owner)
     {
         _owner = owner;
+        _ordinarySelection = new MainMenuOrdinarySelectionState(_nativeIndexGuard);
+        _ordinaryNavigator = new MainMenuOrdinaryNavigator(_ordinarySelection);
+        _backRecovery = new MainMenuBackRecovery(_ordinarySelection);
         _diagnostics = new MainMenuSeriesDiagnostics();
         string configJson = JsonConvert.SerializeObject(new
         {
@@ -227,7 +233,7 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
 
         DetachCurrentMenu();
         _menu = menu;
-        EnsureOrdinarySnapshot(menu);
+        CalibrateOrdinarySelection(menu);
         _watcher = menu.gameObject.AddComponent<MainMenuSeriesVisibilityWatcher>();
         _watcher.Controller = this;
         _visible = false;
@@ -331,7 +337,9 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
 
         _shutDown = true;
         _visible = false;
-        _runtime.Shutdown();
+        // Unity may be destroying the native hierarchy already. The runtime still ends every
+        // managed lifetime, but its RestoreOrdinary output must not touch native objects here.
+        WithoutOrdinaryRestore(() => _runtime.Shutdown());
         DetachCurrentMenu();
     }
 
@@ -364,7 +372,12 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
         }
 
         BackgroundSeriesState state = State;
-        if (_visible && !state.Active)
+        if (!_visible)
+        {
+            return false;
+        }
+
+        if (!state.Active)
         {
             ApplyOrdinaryPresentation();
             return false;
@@ -379,38 +392,148 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
         return true;
     }
 
-    /// <summary>Ends managed selection through the runtime before an explicit ordinary choice.</summary>
-    internal void SelectOrdinaryFromSelector(int ordinaryCursor)
+    /// <summary>
+    /// Native Back exits background choosing and returns to ordinary cycling. Its first subsequent
+    /// ordinary move therefore walks originals/mods without entering an appended managed series.
+    /// Reopening the chooser or completing that first ordinary move restores the full selector.
+    /// The patched native move never runs: its relative index arithmetic starts from the native
+    /// original rather than the owner's remembered mod or stale post-Back cursor. Ordinary
+    /// presentation is drawn here; entering a series keeps its existing managed runtime path.
+    /// </summary>
+    internal int SelectorSeriesEntryCount => _ordinaryOnlyAfterBack ? 0 : AvailableEntryCount;
+
+    internal bool NavigateOrdinaryFromSelector(MainMenuSelectorMove move, string soundOnMove)
     {
-        _suppressOrdinaryRestore = true;
+        bool applied = _ordinaryNavigator.ApplyOrdinaryMove(
+            move,
+            GetUnlockedOrdinaryModNames(),
+            PrepareOrdinaryMovePreference,
+            () =>
+            {
+                if (!string.IsNullOrEmpty(soundOnMove))
+                {
+                    Core.Audio.PlayOneShot(soundOnMove, default);
+                }
+            },
+            _ =>
+            {
+                ApplyOrdinaryPresentation();
+                return _ordinarySelection.OrdinaryModName;
+            },
+            _diagnostics.Error);
+        if (applied)
+        {
+            _ordinaryOnlyAfterBack = false;
+        }
+
+        return applied;
+    }
+
+    internal void ReportSelectorInputFailure(Exception exception)
+    {
+        _diagnostics.Error($"Background series could not complete selector input: {exception?.Message}");
+    }
+
+    internal void OnChooseBackgroundOpened()
+    {
+        _ordinaryOnlyAfterBack = false;
+    }
+
+    /// <summary>
+    /// Native Back reloads the ordinary original from app settings and repaints it, then restores
+    /// the menu state. Adopt that ordinary baseline, then re-emit only the already displayed
+    /// candidate without a new random draw, progress or persistence change.
+    /// </summary>
+    internal bool OnNativeBackCompleted(NewMainMenu menu)
+    {
+        if (_shutDown || menu == null || !ReferenceEquals(menu, _menu))
+        {
+            return false;
+        }
+
+        if (!_ordinarySelection.IsCalibrated)
+        {
+            return false;
+        }
+
         try
         {
-            _runtime.SelectOrdinaryFromSelector(DisplayPosition.MainMenu);
+            MainMenuBackResult result = _backRecovery.Complete(
+                menu.bgIndex,
+                GetUnlockedOrdinaryModNames(),
+                () => _runtime.ReapplyCurrentPresentationDetailed(DisplayPosition.MainMenu),
+                () => _diagnostics.Error($"Native BACK left invalid ordinary background index '{menu.bgIndex}'; the remembered ordinary original remains unchanged."),
+                () =>
+                {
+                    BackgroundSeriesState state = State;
+                    if (state.Active && state.EffectiveSeriesId != null)
+                    {
+                        SyncSeriesCursor(state.EffectiveSeriesId);
+                        ApplySeriesLabel();
+                    }
+                },
+                originalIndex => _owner.MainMenuBgIndex = originalIndex,
+                ApplyOrdinaryPresentation);
+            _ordinaryOnlyAfterBack = result != MainMenuBackResult.ManagedSeriesReplayed;
+            return result == MainMenuBackResult.ManagedSeriesReplayed;
         }
-        finally
+        catch (Exception exception)
         {
-            _suppressOrdinaryRestore = false;
+            _diagnostics.Error($"Background series could not repair presentation after native BACK: {exception.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Native ShowMenu repaints the native ordinary layer after SetState(MENU). Re-emit only the
+    /// runtime's displayed candidate after that repaint so every managed branch stays visible.
+    /// </summary>
+    internal bool OnNativeMenuShown(NewMainMenu menu)
+    {
+        if (_shutDown || menu == null || !ReferenceEquals(menu, _menu))
+        {
+            return false;
         }
 
-        RememberOrdinaryChoice(ordinaryCursor);
+        AdoptNativeOrdinaryBaseline(menu, "ShowMenu");
+        if (_nativeIndexGuard.IsInitialized)
+        {
+            _nativeIndexGuard.EnsureOrdinary(index => menu.bgIndex = index);
+        }
+
+        return ReapplyManagedPresentation(menu);
+    }
+
+    private bool ReapplyManagedPresentation(NewMainMenu menu)
+    {
+        if (_shutDown
+            || !ReferenceEquals(menu, _menu)
+            || !_visible
+            || _ordinaryRestoreSuppressionDepth > 0)
+        {
+            return false;
+        }
+
+        return _runtime.ReapplyCurrentPresentation(DisplayPosition.MainMenu);
     }
 
     /// <summary>
-    /// Records the highlighted manual choice without ending or re-saving an already ordinary
-    /// runtime selection. Used for ordinary-to-ordinary navigation and before entering a series.
+    /// A previous ordinary cursor is only a highlight when entering a series, not a newly completed
+    /// original choice. Preserve the remembered mod preference and native original baseline.
     /// </summary>
-    internal void RememberOrdinaryNavigation(int ordinaryCursor)
+    internal bool RememberOrdinaryBeforeSeries(int previousOrdinaryCursor)
     {
-        RememberOrdinaryChoice(ordinaryCursor);
-    }
+        IList<string> unlockedModNames = GetUnlockedOrdinaryModNames();
+        string rememberedModName = _ordinarySelection.DescribeRememberedOrdinaryBeforeSeries(
+            previousOrdinaryCursor,
+            unlockedModNames);
+        if (!TryPersistOrdinaryPreference(rememberedModName))
+        {
+            return false;
+        }
 
-    /// <summary>
-    /// Finishes a manual choice of a native original after managed presentation was active.
-    /// Ordinary-to-ordinary navigation continues to use the game's native method.
-    /// </summary>
-    internal void PresentOrdinaryChoice()
-    {
-        ApplyOrdinaryPresentation();
+        _ordinarySelection.RememberOrdinaryBeforeSeries(previousOrdinaryCursor, unlockedModNames);
+        return true;
     }
 
     internal void ApplyCurrentLabel(Text label)
@@ -484,7 +607,7 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
 
         if (instruction.Action == BackgroundSeriesDisplayAction.RestoreOrdinary)
         {
-            if (!_suppressOrdinaryRestore)
+            if (_ordinaryRestoreSuppressionDepth == 0 && _visible && !_shutDown)
             {
                 ApplyOrdinaryPresentation();
             }
@@ -492,7 +615,11 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
             return;
         }
 
-        if (instruction.Action != BackgroundSeriesDisplayAction.ShowDirect || _menu == null || _shutDown)
+        if (instruction.Action != BackgroundSeriesDisplayAction.ShowDirect
+            || _menu == null
+            || !_visible
+            || _shutDown
+            || _ordinaryRestoreSuppressionDepth > 0)
         {
             throw new InvalidOperationException("A direct series presentation requires an attached, active main menu.");
         }
@@ -509,11 +636,17 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
 
     private void EnsureVisible()
     {
-        if (_shutDown || _menu == null)
+        if (_shutDown || _menu == null || _visible)
         {
             return;
         }
 
+        // Already-visible menus are idempotent. In particular, native Back calls SetState(MENU)
+        // between reloading appsettings and returning to its caller. Restoring ordinary visuals
+        // from that intermediate notification would overwrite the freshly reloaded native index
+        // before OnNativeBackCompleted can adopt it. Native ShowMenu likewise finishes with an
+        // explicit repaint and its own postfix; redundant enable/state notifications must not
+        // redraw an already visible managed presentation.
         _visible = true;
         if (_runtime.OnPositionShown(DisplayPosition.MainMenu))
         {
@@ -539,11 +672,35 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
         }
 
         _visible = false;
-        bool wasManaged = State.Active;
-        _runtime.OnPositionHidden(DisplayPosition.MainMenu);
-        if (!wasManaged || IsSeriesCursor())
+        // Hiding, fading out, leaving and destroying the menu never repaint native layers. They
+        // may already be inactive or partially torn down. Suppress the runtime's restore output
+        // while still ending managed ownership and retaining reusable anti-repeat memory.
+        WithoutOrdinaryRestore(() => _runtime.OnPositionHidden(DisplayPosition.MainMenu));
+    }
+
+    private void WithoutOrdinaryRestore(Action action)
+    {
+        _ordinaryRestoreSuppressionDepth++;
+        try
         {
-            ApplyOrdinaryPresentation();
+            action();
+        }
+        finally
+        {
+            _ordinaryRestoreSuppressionDepth--;
+        }
+    }
+
+    private T WithoutOrdinaryRestore<T>(Func<T> action)
+    {
+        _ordinaryRestoreSuppressionDepth++;
+        try
+        {
+            return action();
+        }
+        finally
+        {
+            _ordinaryRestoreSuppressionDepth--;
         }
     }
 
@@ -559,46 +716,121 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
         _visible = false;
     }
 
-    private void EnsureOrdinarySnapshot(NewMainMenu menu)
+    private void CalibrateOrdinarySelection(NewMainMenu menu)
     {
-        if (_ordinarySnapshotInitialized)
+        _ordinaryOnlyAfterBack = false;
+        IList<string> unlockedModNames = GetUnlockedOrdinaryModNames();
+        string savedName = _owner.globalSaveData?.currentModMainMenuBg ?? "";
+        _owner.MainMenuBgIndex = _ordinarySelection.CalibrateFromNative(menu.bgIndex, unlockedModNames, savedName);
+    }
+
+    private IList<string> GetUnlockedOrdinaryModNames()
+    {
+        List<string> names = new();
+        IList<MainMenuBackground> unlocked = _owner.UnlockedMainMenuBackgrounds;
+        for (int i = 0; i < unlocked.Count; i++)
+        {
+            MainMenuBackground background = unlocked[i];
+            // Preserve list positions: the owner's ordinary mod cursor is four plus this index.
+            names.Add(background?.info?.name ?? "");
+        }
+
+        return names;
+    }
+
+    private void AdoptNativeOrdinaryBaseline(NewMainMenu menu, string source)
+    {
+        if (!_ordinarySelection.IsCalibrated || menu == null)
         {
             return;
         }
 
-        _ordinarySnapshotInitialized = true;
-        _ordinaryVanillaIndex = NormalizeOriginalIndex(menu.bgIndex);
-        _ordinaryBackgroundName = _owner.globalSaveData?.currentModMainMenuBg ?? "";
-        if (FindUnlockedOrdinary(_ordinaryBackgroundName) == null)
+        if (!_ordinarySelection.TryAdoptNativeOrdinaryBaseline(menu.bgIndex))
         {
-            _ordinaryBackgroundName = "";
+            _diagnostics.Error($"Native {source} left invalid ordinary background index '{menu.bgIndex}'; the remembered ordinary original remains unchanged.");
         }
     }
 
-    private void RememberOrdinaryChoice(int ordinaryCursor)
+    private bool TryPersistOrdinaryPreference(string rememberedModName)
     {
-        if (ordinaryCursor >= 0 && ordinaryCursor < 4)
+        GlobalSaveData global = _owner.globalSaveData;
+        if (global == null)
         {
-            _ordinaryBackgroundName = "";
-            _ordinaryVanillaIndex = ordinaryCursor;
+            _diagnostics.Error("Background series could not persist the ordinary preference because global save data is unavailable.");
+            return false;
         }
-        else
+
+        string previous = global.currentModMainMenuBg ?? "";
+        if (string.Equals(previous, rememberedModName, StringComparison.Ordinal))
         {
-            int index = ordinaryCursor - 4;
-            IList<MainMenuBackground> unlocked = _owner.UnlockedMainMenuBackgrounds;
-            if (index >= 0 && index < unlocked.Count)
+            return true;
+        }
+
+        global.currentModMainMenuBg = rememberedModName;
+        try
+        {
+            _owner.SaveGlobalSave();
+            return true;
+        }
+        catch (Exception exception)
+        {
+            global.currentModMainMenuBg = previous;
+            _diagnostics.Error($"Background series could not persist ordinary preference '{rememberedModName}': {exception.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Stage-persists the ordinary target before the navigator commits or presents it. Without a
+    /// remembered series this is one legacy write (skipped when the value is unchanged). Ending a
+    /// remembered series is batched into the runtime's single successful ClearSeries write: the
+    /// staged legacy value is already on the shared global object, so the snapshot written to disk
+    /// contains both ordinary fields. Any failure restores the shared legacy field and leaves the
+    /// runtime series active, so neither visible state nor persisted ownership changes.
+    /// </summary>
+    private bool PrepareOrdinaryMovePreference(string rememberedModName)
+    {
+        GlobalSaveData global = _owner.globalSaveData;
+        if (global == null)
+        {
+            _diagnostics.Error("Background series could not persist the ordinary preference because global save data is unavailable.");
+            return false;
+        }
+
+        string previous = global.currentModMainMenuBg ?? "";
+        bool endsRememberedSeries = HasRememberedSeries;
+        if (!endsRememberedSeries && string.Equals(previous, rememberedModName, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        global.currentModMainMenuBg = rememberedModName;
+        try
+        {
+            if (endsRememberedSeries)
             {
-                _ordinaryBackgroundName = unlocked[index].info.name;
+                // The runtime emit would repaint the old ordinary choice before the navigator has
+                // committed its target. Suppress only that emit; state and the batched save succeed
+                // or roll back atomically before the target is presented below.
+                if (!WithoutOrdinaryRestore(() => _runtime.ClearSeries(DisplayPosition.MainMenu)))
+                {
+                    global.currentModMainMenuBg = previous;
+                    return false;
+                }
             }
-        }
+            else
+            {
+                _owner.SaveGlobalSave();
+            }
 
-        _ordinarySnapshotInitialized = true;
-        if (_owner.globalSaveData != null)
+            return true;
+        }
+        catch (Exception exception)
         {
-            _owner.globalSaveData.currentModMainMenuBg = _ordinaryBackgroundName;
+            global.currentModMainMenuBg = previous;
+            _diagnostics.Error($"Background series could not persist ordinary preference '{rememberedModName}': {exception.Message}");
+            return false;
         }
-
-        _owner.SaveGlobalSave();
     }
 
     private void ShowOriginalDirect(BackgroundSeriesDisplayInstruction instruction, NewMainMenu menu)
@@ -611,9 +843,11 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
 
         SyncSeriesCursorForPresentation();
         HideAllMainMenuMods();
-        PatchController.SetVanillaCounterpartActive<MainMenuBackground>(true);
-        menu.bgIndex = originalIndex;
-        menu.SetBackgroundSpriteAndAnimation();
+        PatchController.SetMainMenuCounterpartActive(menu, true);
+        _nativeIndexGuard.DrawOriginalCandidate(
+            originalIndex,
+            index => menu.bgIndex = index,
+            () => NewMainMenuNativeAccess.SetBackgroundSpriteAndAnimation(menu));
         ApplySeriesLabel();
     }
 
@@ -640,7 +874,8 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
 
         SyncSeriesCursorForPresentation();
         HideAllMainMenuMods();
-        PatchController.SetVanillaCounterpartActive<MainMenuBackground>(!target.info.disablesVanillaCounterpart);
+        _nativeIndexGuard.EnsureOrdinary(index => menu.bgIndex = index);
+        PatchController.SetMainMenuCounterpartActive(menu, !target.info.disablesVanillaCounterpart);
         target.SetActive(true);
         ApplySeriesLabel();
     }
@@ -674,7 +909,8 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
 
     private void ApplySeriesLabel()
     {
-        if (_menu == null || _menu.backgroundLabel == null)
+        Text label = _menu == null ? null : NewMainMenuNativeAccess.GetBackgroundLabel(_menu);
+        if (label == null)
         {
             return;
         }
@@ -682,7 +918,7 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
         BackgroundSeriesEntry entry = FindEntry(State.EffectiveSeriesId);
         if (entry != null)
         {
-            _menu.backgroundLabel.text = entry.DisplayName;
+            label.text = entry.DisplayName;
         }
     }
 
@@ -716,7 +952,7 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
         HideAllMainMenuModsBestEffort();
         SetOrdinaryCounterpartActiveBestEffort(true);
 
-        MainMenuBackground savedMod = FindUnlockedOrdinary(_ordinaryBackgroundName);
+        MainMenuBackground savedMod = FindUnlockedOrdinary(_ordinarySelection.OrdinaryModName);
         if (savedMod == null)
         {
             ApplyOriginalOrdinaryPresentation();
@@ -759,18 +995,37 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
             return;
         }
 
+        RefreshNativeOrdinaryBackingBestEffort();
         ApplyOrdinaryLabel();
+    }
+
+    private void RefreshNativeOrdinaryBackingBestEffort()
+    {
+        if (_menu == null)
+        {
+            return;
+        }
+
+        try
+        {
+            _nativeIndexGuard.EnsureOrdinary(index => _menu.bgIndex = index);
+            NewMainMenuNativeAccess.SetBackgroundSpriteAndAnimation(_menu);
+        }
+        catch (Exception exception)
+        {
+            _diagnostics.Error($"Background series ordinary restore could not repaint the native backing: {exception.Message}");
+        }
     }
 
     private void ApplyOriginalOrdinaryPresentation()
     {
-        _ordinaryBackgroundName = "";
-        int originalIndex = NormalizeOriginalIndex(_ordinaryVanillaIndex);
-        _menu.bgIndex = originalIndex;
+        _ordinarySelection.ForgetOrdinaryMod();
+        int originalIndex = _nativeIndexGuard.OrdinaryIndex;
+        _nativeIndexGuard.EnsureOrdinary(index => _menu.bgIndex = index);
         _owner.MainMenuBgIndex = originalIndex;
         try
         {
-            _menu.SetBackgroundSpriteAndAnimation();
+            NewMainMenuNativeAccess.SetBackgroundSpriteAndAnimation(_menu);
         }
         catch (Exception exception)
         {
@@ -799,7 +1054,10 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
     {
         try
         {
-            PatchController.SetVanillaCounterpartActive<MainMenuBackground>(active);
+            if (_menu != null)
+            {
+                PatchController.SetMainMenuCounterpartActive(_menu, active);
+            }
         }
         catch (Exception exception)
         {
@@ -809,7 +1067,8 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
 
     private void ApplyOrdinaryLabel()
     {
-        if (_menu == null || _menu.backgroundLabel == null)
+        Text label = _menu == null ? null : NewMainMenuNativeAccess.GetBackgroundLabel(_menu);
+        if (label == null)
         {
             return;
         }
@@ -820,11 +1079,11 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
             int ordinaryCount = _owner.OrdinaryMainMenuEntryCount;
             if (cursor >= 4 && cursor < ordinaryCount)
             {
-                _menu.backgroundLabel.text = _owner.UnlockedMainMenuBackgrounds[cursor - 4].ColoredLocalizedName;
+                label.text = _owner.UnlockedMainMenuBackgrounds[cursor - 4].ColoredLocalizedName;
             }
             else
             {
-                _menu.UpdateBackgroundLabelText();
+                NewMainMenuNativeAccess.UpdateBackgroundLabelText(_menu);
             }
         }
         catch (Exception exception)
@@ -859,11 +1118,6 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
         }
     }
 
-    private static int NormalizeOriginalIndex(int index)
-    {
-        int normalized = index % 4;
-        return normalized < 0 ? normalized + 4 : normalized;
-    }
 }
 
 /// <summary>Bridges Unity activation and destruction callbacks to the menu series controller.</summary>

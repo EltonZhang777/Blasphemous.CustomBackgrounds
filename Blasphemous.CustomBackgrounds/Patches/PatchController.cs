@@ -1,6 +1,7 @@
-﻿using Blasphemous.CustomBackgrounds.Components.Backgrounds;
+using Blasphemous.CustomBackgrounds.Components.Backgrounds;
 using Framework.Managers;
 using Gameplay.UI;
+using Gameplay.UI.Others.MenuLogic;
 using HarmonyLib;
 using I2.Loc;
 using System;
@@ -19,6 +20,33 @@ internal static class PatchController
     internal static readonly string VANILLA_POPUP_ID = "PENITENT_ALMS";
 
     internal static bool IsShowingModPopup => !string.IsNullOrEmpty(unlockPopupBackgroundName);
+
+    /// <summary>
+    /// Shows or hides the native main-menu layers through the attached menu's transform tree.
+    /// Unlike the legacy generic lookup, this also works while the main menu is inactive, including
+    /// during teardown and while another native state is being shown.
+    /// </summary>
+    internal static void SetMainMenuCounterpartActive(NewMainMenu menu, bool active)
+    {
+        if (menu == null)
+        {
+            throw new ArgumentNullException(nameof(menu));
+        }
+
+        SetMainMenuChildActive(menu.transform, "StaticBackground", active);
+        SetMainMenuChildActive(menu.transform, "AnimatedBackgroundRoot", active);
+    }
+
+    private static void SetMainMenuChildActive(Transform menu, string childName, bool active)
+    {
+        Transform child = menu.Find(childName);
+        if (child == null)
+        {
+            throw new InvalidOperationException($"The native main menu is missing its '{childName}' child.");
+        }
+
+        child.gameObject.SetActive(active);
+    }
 
     /// <summary>
     /// Activate/Deactivate the vanilla counterpart of the given type of background
@@ -40,15 +68,6 @@ internal static class PatchController
                 [
                 GameObject.Find($"Game UI/Content/UI_DEAD_SCREEN/DemakeEdition/DeathMessage"),
                 GameObject.Find($"Game UI/Content/UI_DEAD_SCREEN/DemakeEdition/Background")
-                ];
-            gameObjects.ForEach(x => x.SetActive(active));
-        }
-        else if (typeof(T) == typeof(MainMenuBackground))
-        {
-            List<GameObject> gameObjects =
-                [
-                GameObject.Find($"Game UI/Content/UI_MAINMENU/Menu/StaticBackground"),
-                GameObject.Find($"Game UI/Content/UI_MAINMENU/Menu/AnimatedBackgroundRoot")
                 ];
             gameObjects.ForEach(x => x.SetActive(active));
         }

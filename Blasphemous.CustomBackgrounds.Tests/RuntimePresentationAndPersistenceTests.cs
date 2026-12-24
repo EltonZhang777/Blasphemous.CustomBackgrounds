@@ -492,7 +492,7 @@ public sealed class RuntimePresentationAndPersistenceTests
     }
 
     [Fact]
-    public void Store_failure_on_try_set_is_atomic_and_clear_stays_accepted_and_can_be_retried()
+    public void Store_failure_on_try_set_and_clear_is_atomic_preserves_the_active_series_and_can_be_retried()
     {
         RuntimeHarness harness = new();
         harness.WithRandom(0);
@@ -514,15 +514,26 @@ public sealed class RuntimePresentationAndPersistenceTests
         Assert.True(harness.Runtime.TrySetSeries(DisplayPosition.MainMenu, BuiltInBackgroundSeries.RandomAllId));
         Assert.Equal(savedSeries, harness.Store.SaveCount);
 
-        harness.Runtime.ClearSeries(DisplayPosition.MainMenu);
-        Assert.Null(harness.Runtime.GetState(DisplayPosition.MainMenu).EffectiveSeriesId);
-        Assert.Empty(harness.Display.Outstanding);
+        BackgroundSeriesState beforeFailedClear = harness.Runtime.GetState(DisplayPosition.MainMenu);
+        BackgroundSeriesDisplayInstruction displayedBefore = harness.Display.Instructions.Last();
+        Assert.False(harness.Runtime.ClearSeries(DisplayPosition.MainMenu));
+        BackgroundSeriesState afterFailedClear = harness.Runtime.GetState(DisplayPosition.MainMenu);
+        Assert.Equal(beforeFailedClear.EffectiveSeriesId, afterFailedClear.EffectiveSeriesId);
+        Assert.Equal(beforeFailedClear.DisplayedCandidateId, afterFailedClear.DisplayedCandidateId);
+        Assert.True(afterFailedClear.Active);
+        Assert.Equal(displayedBefore, harness.Display.Instructions.Last());
+        Assert.Single(harness.Display.Outstanding);
         Assert.Equal("series", harness.Store.Saved.MainMenu.Mode);
+        Assert.Equal(BuiltInBackgroundSeries.RandomAllId, harness.Store.Saved.MainMenu.SeriesId);
+        Assert.Equal(savedSeries, harness.Store.SaveCount);
         int errorsAfterFailedClear = harness.Diagnostics.Errors.Count;
+        Assert.True(errorsAfterFailedClear > 0);
 
         harness.Store.FailSave = false;
-        harness.Runtime.ClearSeries(DisplayPosition.MainMenu);
+        Assert.True(harness.Runtime.ClearSeries(DisplayPosition.MainMenu));
         Assert.Equal(errorsAfterFailedClear, harness.Diagnostics.Errors.Count);
+        Assert.Null(harness.Runtime.GetState(DisplayPosition.MainMenu).EffectiveSeriesId);
+        Assert.Empty(harness.Display.Outstanding);
         Assert.Equal("ordinary", harness.Store.Saved.MainMenu.Mode);
         Assert.Equal("", harness.Store.Saved.MainMenu.SeriesId);
     }
