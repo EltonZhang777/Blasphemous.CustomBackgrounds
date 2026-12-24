@@ -127,10 +127,12 @@ public class CustomBackgrounds : BlasMod, ISlotPersistentMod<SlotSaveData>
         // read save data from file
         LoadGlobalSave();
 
-        // show pop-up for auto-acquired backgrounds that aren't unlocked yet
+        // Grant auto-acquired backgrounds before the game UI exists. Popup-enabled backgrounds
+        // (such as MainMenuBackground) would call UIController.instance.ShowUnlockPopup here,
+        // throw, and prevent the main-menu series runtime from being assembled.
         foreach (BaseBackground background in BackgroundRegister.Backgrounds.Where(x => x.info.acquisitionType == BaseBackgroundInfo.AcquisitionType.OnInitialize))
         {
-            background.SetUnlocked(true);
+            background.SetUnlocked(true, showPopUp: false);
         }
 
         SaveGlobalSave();
