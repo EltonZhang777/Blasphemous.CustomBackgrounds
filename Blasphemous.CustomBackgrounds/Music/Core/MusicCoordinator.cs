@@ -11,6 +11,11 @@ internal sealed class MusicCoordinatorSnapshot
     public string Source { get; set; }
     public bool SuppressionRequested { get; set; }
     public bool SuppressionPermitted { get; set; }
+    public bool? SuppressionApplied { get; set; }
+    public string SuppressionState { get; set; }
+    public string SuppressionOperation { get; set; }
+    public string SuppressionOutcome { get; set; }
+    public string SuppressionDetail { get; set; }
     public double? DurationSeconds { get; set; }
     public double? ElapsedSeconds { get; set; }
     public double? PositionSeconds { get; set; }
@@ -79,6 +84,7 @@ internal sealed class MusicCoordinator
     private readonly IMusicClock _clock;
     private readonly IMusicLog _log;
     private readonly IMusicObserver _observer;
+    private readonly MusicSuppressionPolicy _suppression;
     private readonly Dictionary<string, MusicDeclarationRegistration> _registrations = new Dictionary<string, MusicDeclarationRegistration>(StringComparer.Ordinal);
     private readonly List<ActiveEntry> _active = new List<ActiveEntry>();
     private readonly object _inboxGate = new object();
@@ -112,13 +118,14 @@ internal sealed class MusicCoordinator
     private long? _lastGateGeneration;
     private volatile bool _shutdown;
 
-    public MusicCoordinator(IMusicAssetLoader loader, IMusicPlaybackBackend backend, IMusicClock clock, IMusicLog log = null, IMusicObserver observer = null)
+    public MusicCoordinator(IMusicAssetLoader loader, IMusicPlaybackBackend backend, IMusicClock clock, IMusicLog log = null, IMusicObserver observer = null, IMusicSuppressionAdapter suppressionAdapter = null)
     {
         _loader = loader ?? throw new ArgumentNullException(nameof(loader));
         _backend = backend ?? throw new ArgumentNullException(nameof(backend));
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
         _log = log ?? new NullMusicLog();
         _observer = observer ?? new NullMusicObserver();
+        _suppression = new MusicSuppressionPolicy(suppressionAdapter);
     }
 
     internal void Register(MusicDeclarationRegistration registration)
@@ -329,6 +336,10 @@ internal sealed class MusicCoordinator
         _ownerState = MusicOwnerState.None;
         _lastEngineLevel = null;
 
+        // Teardown closes the gate before any native cleanup or recovery work. The old owner and
+        // generation identify exactly the suppression request that this teardown must withdraw.
+        UpdateGateObservation(oldOwner, generation);
+
         CancelPreparation(pending, token);
         CancelStartAttempt(pendingStartContext == null ? null : pendingStartContext.Attempt, pendingStartContext == null ? null : pendingStartContext.Token);
         if (oldHandle != null)
@@ -355,7 +366,6 @@ internal sealed class MusicCoordinator
         RetryRetainedCleanup();
         bool clean = _retainedCleanup.Count == 0;
 
-        UpdateGateObservation(oldOwner, generation);
         if (oldOwner != null)
         {
             MusicObservation observation = ObservationForEntry(oldOwner, oldOwner.Registration.BackgroundId, generation, "shutdown", oldOwner.Registration, generation);
@@ -384,6 +394,11 @@ internal sealed class MusicCoordinator
             Source = owner == null ? null : owner.Source,
             SuppressionRequested = owner != null && owner.Registration.SuppressVanillaMusic,
             SuppressionPermitted = IsGatePermitted(),
+            SuppressionApplied = _suppression.Applied,
+            SuppressionState = _suppression.State,
+            SuppressionOperation = _suppression.Operation,
+            SuppressionOutcome = _suppression.Outcome,
+            SuppressionDetail = _suppression.Detail,
             HasPlaybackHandle = _handle != null,
             HasPendingPreparation = _pendingPreparation != null,
             HasPendingStart = _pendingStartContext != null,
@@ -509,6 +524,10 @@ internal sealed class MusicCoordinator
         _ownerGeneration = 0;
         _lastEngineLevel = null;
 
+        // Owner deactivation/supersession closes the gate immediately. Do not wait for custom
+        // cleanup, which may retain native resources, and do not tie the gate to custom audibility.
+        UpdateGateObservation(oldOwner, generation);
+
         CancelPreparation(pending, token);
         CancelStartAttempt(pendingStartContext == null ? null : pendingStartContext.Attempt, pendingStartContext == null ? null : pendingStartContext.Token);
         if (deferredStart != null)
@@ -527,8 +546,6 @@ internal sealed class MusicCoordinator
             stopped.Detail = cleanup.IsClean ? null : cleanup.Error;
             Publish(stopped);
         }
-
-        UpdateGateObservation(oldOwner, generation);
     }
 
     private void CancelPreparation(IMusicAssetPreparation pending, MusicLoadAttemptToken token)
@@ -1123,6 +1140,8 @@ internal sealed class MusicCoordinator
         _ownerGeneration = 0;
         _lastEngineLevel = null;
 
+        UpdateGateObservation(owner, generation);
+
         Report(new MusicDiagnostic(owner.Registration.BackgroundId, stage, reason ?? "music load failed.", induced));
         MusicObservation failed = ObservationForEntry(owner, owner.Registration.BackgroundId, generation, "load_failed", owner.Registration, generation);
         failed.Stage = stage;
@@ -1134,7 +1153,6 @@ internal sealed class MusicCoordinator
         failed.State = "retired";
         failed.Detail = "this activation is retired; the next most recent eligible active candidate, if any, starts from zero";
         Publish(failed);
-        UpdateGateObservation(owner, generation);
         PromoteNextEligible();
     }
 
@@ -1293,6 +1311,10 @@ internal sealed class MusicCoordinator
         _ownerGeneration = 0;
         _lastEngineLevel = null;
 
+        // Withdraw before custom cleanup and failure telemetry so a failed playback can never
+        // leave the old suppression gate open while RetainedCleanup retries independently.
+        UpdateGateObservation(owner, generation);
+
         double elapsed = Math.Max(0.0, _clock.NowSeconds - _startedAtSeconds);
         // Stop/release is attempted immediately. Ownership is retained in _retainedCleanup if any
         // phase reports Failed, so later Ticks (and Shutdown) can retry without double-starting.
@@ -1313,7 +1335,6 @@ internal sealed class MusicCoordinator
         failed.State = "retired";
         failed.Detail = cleanup.IsClean ? "audible handle stopped and released immediately; this activation is retired" : cleanup.Error;
         Publish(failed);
-        UpdateGateObservation(owner, generation);
         PromoteNextEligible();
     }
 
@@ -1338,7 +1359,10 @@ internal sealed class MusicCoordinator
             && (_ownerState == MusicOwnerState.Playing || _ownerState == MusicOwnerState.Completed);
     }
 
-    // Policy gate only: this slice has no suppression actuator and always reports Applied=false.
+    // Deduplicates gate telemetry/commands by ownership context. The gate opens only for a fully
+    // valid, actually started/completed current custom owner that requested suppression. It does
+    // not observe custom-channel gain, mute or ducking. With no injected adapter, production
+    // remains policy-only and issues no control request.
     private void UpdateGateObservation(ActiveEntry context, long? generation)
     {
         bool permitted = IsGatePermitted();
@@ -1354,17 +1378,18 @@ internal sealed class MusicCoordinator
         _lastGatePermitted = permitted;
         _lastGateBackgroundId = gateBackgroundId;
         _lastGateGeneration = generation;
+        _suppression.Observe(permitted, gateBackgroundId, generation);
         MusicObservation observation = context == null
             ? new MusicObservation { Kind = "suppression_gate", BackgroundId = null, Generation = generation }
             : ObservationForEntry(context, context.Registration.BackgroundId, generation, "suppression_gate", context.Registration, generation);
         observation.SuppressionRequested = context != null && context.Registration.SuppressVanillaMusic;
         observation.SuppressionPermitted = permitted;
-        observation.SuppressionApplied = false;
-        observation.State = permitted ? "permitted-policy-only" : "not-permitted";
-        observation.Success = true;
-        observation.Detail = permitted
-            ? "music owner is audible/retained and requested suppression; policy permits only, no suppression actuator is implemented in this slice"
-            : "no playing or naturally completed Once owner with a true suppression request";
+        observation.SuppressionApplied = _suppression.Applied;
+        observation.SuppressionOperation = _suppression.Operation;
+        observation.SuppressionOutcome = _suppression.Outcome;
+        observation.State = _suppression.State;
+        observation.Success = _suppression.Success;
+        observation.Detail = _suppression.Detail;
         Publish(observation);
     }
 
@@ -1377,7 +1402,10 @@ internal sealed class MusicCoordinator
             Generation = generation,
             Source = entry == null ? null : entry.Source,
             SuppressionRequested = registration != null && registration.SuppressVanillaMusic,
-            SuppressionApplied = false,
+            // Policy state belongs to lifecycle telemetry of the owning entry. A declaration
+            // registered for some other background B is not the active suppression subject:
+            // even while A is confirmed applied, B reports that B itself is not applied.
+            SuppressionApplied = entry == null ? false : _suppression.Applied,
         };
 
         if (registration != null && registration.State == MusicDeclarationState.Valid)

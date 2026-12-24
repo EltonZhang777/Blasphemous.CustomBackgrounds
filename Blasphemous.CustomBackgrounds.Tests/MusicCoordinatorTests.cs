@@ -1,7 +1,7 @@
+using Blasphemous.CustomBackgrounds.Music.Core;
 using System;
 using System.IO;
 using System.Linq;
-using Blasphemous.CustomBackgrounds.Music.Core;
 using Xunit;
 
 namespace Blasphemous.CustomBackgrounds.Tests;

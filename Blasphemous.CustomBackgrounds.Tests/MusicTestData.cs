@@ -1,9 +1,9 @@
+using Blasphemous.CustomBackgrounds.Music.Core;
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using System.Threading;
-using Blasphemous.CustomBackgrounds.Music.Core;
 
 namespace Blasphemous.CustomBackgrounds.Tests;
 
@@ -509,10 +509,10 @@ internal sealed class FakeBackend : IMusicPlaybackBackend
 
 internal sealed class CoordinatorHarness
 {
-    public CoordinatorHarness(string root)
+    public CoordinatorHarness(string root, IMusicSuppressionAdapter? suppressionAdapter = null)
     {
         Root = root;
-        Coordinator = new MusicCoordinator(Loader, Backend, Clock, Log, Observer);
+        Coordinator = new MusicCoordinator(Loader, Backend, Clock, Log, Observer, suppressionAdapter);
     }
 
     public string Root { get; private set; }

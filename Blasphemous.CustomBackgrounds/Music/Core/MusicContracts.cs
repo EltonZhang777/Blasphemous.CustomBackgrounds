@@ -103,6 +103,11 @@ internal sealed class MusicObservation
     public bool? SuppressionRequested { get; set; }
     public bool? SuppressionPermitted { get; set; }
     public bool? SuppressionApplied { get; set; }
+    // Only suppression_gate telemetry describes the adapter command and its reported outcome.
+    // Requested is the declaration's raw opt-in; Permitted is the policy gate; Applied is the
+    // confirmed or unknown actual state (true, false or null), never merely permission.
+    public string SuppressionOperation { get; set; }
+    public string SuppressionOutcome { get; set; }
     public bool Induced { get; set; }
     public long? Generation { get; set; }
     public bool? Success { get; set; }

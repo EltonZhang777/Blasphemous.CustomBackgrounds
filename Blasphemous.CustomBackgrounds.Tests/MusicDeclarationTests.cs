@@ -1,8 +1,8 @@
-using System;
-using System.IO;
 using Blasphemous.CustomBackgrounds.Components.Backgrounds;
 using Blasphemous.CustomBackgrounds.Music.Core;
 using Newtonsoft.Json;
+using System;
+using System.IO;
 using Xunit;
 
 namespace Blasphemous.CustomBackgrounds.Tests;
