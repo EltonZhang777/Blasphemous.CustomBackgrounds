@@ -1,5 +1,6 @@
 ﻿using Blasphemous.CustomBackgrounds.Components.Animations;
 using Blasphemous.CustomBackgrounds.Extensions;
+using Blasphemous.CustomBackgrounds.Music.Core;
 using Blasphemous.CustomBackgrounds.Patches;
 using Blasphemous.ModdingAPI;
 using Blasphemous.ModdingAPI.Files;
@@ -30,6 +31,8 @@ public abstract class BaseBackground
     protected static readonly float UI_HEIGHT = 360f;
     internal bool isUnlocked = false;
     internal readonly BaseBackgroundInfo info;
+    internal readonly string musicDataDirectory;
+    internal MusicDeclarationRegistration musicRegistration;
 
     /// <summary>
     /// Whether a pop-up should be shown when unlocking this background
@@ -94,6 +97,7 @@ public abstract class BaseBackground
         FileHandler fileHandler,
         BaseBackgroundInfo backgroundInfo)
     {
+        musicDataDirectory = fileHandler.GetDataPath();
         this.info = backgroundInfo;
         switch (backgroundInfo.spriteType)
         {

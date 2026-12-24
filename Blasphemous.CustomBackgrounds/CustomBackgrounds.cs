@@ -4,6 +4,7 @@ using Blasphemous.CustomBackgrounds.Components.Backgrounds;
 using Blasphemous.CustomBackgrounds.Components.Map;
 using Blasphemous.CustomBackgrounds.Events;
 using Blasphemous.CustomBackgrounds.Extensions;
+using Blasphemous.CustomBackgrounds.Music.Production;
 using Blasphemous.CustomBackgrounds.Persistence;
 using Blasphemous.ModdingAPI;
 using Blasphemous.ModdingAPI.Helpers;
@@ -24,6 +25,7 @@ public class CustomBackgrounds : BlasMod, ISlotPersistentMod<SlotSaveData>
 {
     internal Config config;
     internal GlobalSaveData globalSaveData = new();
+    internal GameMusicRuntime Music { get; } = new GameMusicRuntime();
     private int _mainMenuBgIndex;
     private static readonly string _saveFileName = @"BackgroundSaveData.json";
 
@@ -116,6 +118,7 @@ public class CustomBackgrounds : BlasMod, ISlotPersistentMod<SlotSaveData>
         }
 
         SaveGlobalSave();
+        MusicActivityBridge.SyncExistingMainMenu();
 #if DEBUG
         StringBuilder sb = new();
         sb.AppendLine($"All backgrounds in register:");
@@ -137,6 +140,7 @@ public class CustomBackgrounds : BlasMod, ISlotPersistentMod<SlotSaveData>
             globalSaveData.currentModMainMenuBg = IsDisplayingModMainMenuBg
                 ? UnlockedMainMenuBackgrounds[ModMainMenuBgIndex].info.name
                 : "";
+            Music.SetDisplayed(null);
 #if DEBUG
             // set flags of debug backgrounds to true
             Core.Events.SetFlag("custom_backgrounds_mod_debug", true);
@@ -160,11 +164,20 @@ public class CustomBackgrounds : BlasMod, ISlotPersistentMod<SlotSaveData>
                     UnlockedMainMenuBackgrounds[ModMainMenuBgIndex].GameObj.SetActive(true);
                 }
             }
+            MusicActivityBridge.SyncExistingMainMenu();
         }
+    }
+
+    /// <summary>Advances background-music ownership, preparation inbox draining and playback health on the main thread.</summary>
+    protected override void OnUpdate()
+    {
+        Music.Tick();
     }
 
     protected override void OnDispose()
     {
+        MusicActivityBridge.Detach();
+        Music.Dispose();
         globalSaveData.currentModMainMenuBg = IsDisplayingModMainMenuBg
             ? UnlockedMainMenuBackgrounds[ModMainMenuBgIndex].info.name
             : "";

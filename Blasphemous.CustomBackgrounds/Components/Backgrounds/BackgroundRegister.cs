@@ -66,6 +66,14 @@ public static class BackgroundRegister
         background.parentModId = provider.RegisteringMod.Id;
         _backgrounds.Add(background);
         ModLog.Info($"Registered custom Background: {background.info.name}");
+        try
+        {
+            Main.CustomBackgrounds?.Music?.RegisterBackground(background);
+        }
+        catch (System.Exception ex)
+        {
+            ModLog.Error($"Background music registration failed softly for `{background.parentModId}/{background.info.name}`: {ex.Message}");
+        }
     }
 }
 

@@ -1,5 +1,6 @@
 ﻿using Blasphemous.CustomBackgrounds.Components.Animations;
 using Blasphemous.CustomBackgrounds.Components.Sprites;
+using Blasphemous.CustomBackgrounds.Music.Core;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
 using System.Collections.Generic;
@@ -78,6 +79,11 @@ public class BaseBackgroundInfo
     /// Information for importing animated sprites
     /// </summary>
     public AnimationImportInfo animationImportInfo = null;
+
+    /// <summary>
+    /// Optional external background music declaration; omitted or blank means intentional silence.
+    /// </summary>
+    public BackgroundMusicInfo music;
 
     /// <summary>
     /// Enum object describing when the background should be acquired
