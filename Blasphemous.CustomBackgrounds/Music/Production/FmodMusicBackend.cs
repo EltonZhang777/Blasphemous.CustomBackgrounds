@@ -560,7 +560,7 @@ internal sealed class FmodMusicHandle : IMusicPlaybackHandle
                 RESULT stopped = _channel.stop();
                 if (stopped != RESULT.OK && stopped != RESULT.ERR_INVALID_HANDLE)
                 {
-                    return MusicCleanupResult.Failed("FMOD Channel.stop failed (" + stopped + "); Sound and byte[] pin were retained.");
+                    return MusicCleanupResult.Failed("FMOD Channel.stop failed (" + stopped + "); Sound and byte[] pin were retained.", true);
                 }
 
                 _channel.clearHandle();
@@ -577,7 +577,7 @@ internal sealed class FmodMusicHandle : IMusicPlaybackHandle
                 RESULT released = _sound.release();
                 if (released != RESULT.OK)
                 {
-                    return MusicCleanupResult.Failed("FMOD Sound.release failed (" + released + "); byte[] pin and managed asset were retained.");
+                    return MusicCleanupResult.Failed("FMOD Sound.release failed (" + released + "); byte[] pin and managed asset were retained.", false);
                 }
 
                 _sound.clearHandle();
@@ -595,7 +595,7 @@ internal sealed class FmodMusicHandle : IMusicPlaybackHandle
             }
             catch (Exception ex)
             {
-                return MusicCleanupResult.Failed("could not free the pinned byte[] handle after Sound.release: " + ex.Message);
+                return MusicCleanupResult.Failed("could not free the pinned byte[] handle after Sound.release: " + ex.Message, false);
             }
         }
 
@@ -605,7 +605,7 @@ internal sealed class FmodMusicHandle : IMusicPlaybackHandle
         }
         catch (Exception ex)
         {
-            return MusicCleanupResult.Failed("native resources were released, but managed asset disposal failed: " + ex.Message);
+            return MusicCleanupResult.Failed("native resources were released, but managed asset disposal failed: " + ex.Message, false);
         }
 
         _released = true;

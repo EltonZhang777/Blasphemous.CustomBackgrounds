@@ -1287,6 +1287,798 @@ public class MusicCoordinatorTests
         Assert.Equal(0, snapshot.RetainedCleanupCount);
         Assert.DoesNotContain(h.Observer.Observations, o => o.Kind == "playback_started" || o.Kind == "playback_failed");
     }
+
+    [Fact]
+    public void CleanupBarrier_ChannelFailureBlocksPromotion_ThenConfirmedStopAllowsFallbackWhileCleanupRetries()
+    {
+        CoordinatorHarness h = NewHarness();
+        MusicDeclarationRegistration older = h.Register("m", "older", "older.mp3", MusicPlayback.Loop, true);
+        MusicDeclarationRegistration failed = h.Register("m", "failed", "failed.mp3", MusicPlayback.Loop, true);
+        FakeHandle olderHandle = h.ActivateAndStart(older.BackgroundId, 6.0);
+        FakeHandle failedHandle = h.ActivateAndStart(failed.BackgroundId, 5.0);
+        Assert.True(olderHandle.Released);
+        Assert.Equal(2, h.Loader.Loads.Count);
+        Assert.Equal(2, h.Backend.Starts.Count);
+
+        failedHandle.CleanupFailureStages.Enqueue("channel");
+        failedHandle.CleanupFailureStages.Enqueue("sound");
+        failedHandle.ForcedObservation = MusicPlaybackObservation.Error("injected decoder failure.");
+        h.Coordinator.Tick();
+
+        MusicCoordinatorSnapshot blocked = h.Coordinator.GetSnapshot();
+        Assert.Equal("none", blocked.State);
+        Assert.Null(blocked.BackgroundId);
+        Assert.False(blocked.SuppressionPermitted);
+        Assert.True(blocked.HasRetainedCleanup);
+        Assert.Equal(1, blocked.RetainedCleanupCount);
+        Assert.False(blocked.HasPendingPreparation);
+        Assert.False(blocked.HasPendingStart);
+        Assert.False(blocked.HasPlaybackHandle);
+        Assert.Equal(2, h.Loader.Loads.Count);
+        Assert.Equal(2, h.Backend.Starts.Count);
+        Assert.Equal(2, h.Backend.Handles.Count);
+        Assert.Equal(1, failedHandle.StopCount);
+        Assert.True(failedHandle.Playing);
+        Assert.False(failedHandle.ChannelStopped);
+        Assert.True(failedHandle.SoundHeld);
+        Assert.True(failedHandle.PinRetained);
+        Assert.False(failedHandle.Released);
+        Assert.False(failedHandle.Request.Asset.IsDisposed);
+        MusicDiagnostic cleanupDiagnostic = Assert.Single(h.Log.Diagnostics, d => d.Stage == "cleanup");
+        MusicDiagnostic playbackDiagnostic = Assert.Single(h.Log.Diagnostics, d => d.Stage == "playback");
+        Assert.Equal(failed.BackgroundId, cleanupDiagnostic.BackgroundId);
+        Assert.Equal(failed.BackgroundId, playbackDiagnostic.BackgroundId);
+        Assert.Equal(2, h.Log.Diagnostics.Count);
+        Assert.Single(h.Observer.Observations, o => o.Kind == "cleanup_failed" && o.BackgroundId == failed.BackgroundId);
+        Assert.Single(h.Observer.Observations, o => o.Kind == "playback_failed" && o.BackgroundId == failed.BackgroundId);
+        Assert.DoesNotContain(h.Observer.Observations, o => o.Kind == "owner_designated" && o.BackgroundId == older.BackgroundId && o.Generation > 1);
+
+        h.Coordinator.Tick();
+        Assert.Equal(2, failedHandle.StopCount);
+        Assert.True(failedHandle.ChannelStopped);
+        Assert.False(failedHandle.Playing);
+        Assert.False(failedHandle.SoundReleased);
+        Assert.True(failedHandle.SoundHeld);
+        Assert.False(failedHandle.Released);
+        Assert.False(failedHandle.Request.Asset.IsDisposed);
+        MusicCoordinatorSnapshot waitingForSilentRelease = h.Coordinator.GetSnapshot();
+        Assert.Equal("loading", waitingForSilentRelease.State);
+        Assert.Equal(older.BackgroundId, waitingForSilentRelease.BackgroundId);
+        Assert.Equal(3, waitingForSilentRelease.Generation);
+        Assert.True(waitingForSilentRelease.HasPendingPreparation);
+        Assert.Equal(1, waitingForSilentRelease.RetainedCleanupCount);
+        Assert.Equal(3, h.Loader.Loads.Count);
+        Assert.Equal(2, h.Backend.Starts.Count);
+        Assert.Equal(2, h.Log.Diagnostics.Count);
+        Assert.Single(h.Observer.Observations, o => o.Kind == "cleanup_failed");
+        Assert.DoesNotContain(h.Observer.Observations, o => o.Kind == "cleanup_retry_succeeded");
+
+        h.Loader.Last.CompleteSuccess(6.0);
+        h.Coordinator.Tick();
+        Assert.Equal(3, failedHandle.StopCount);
+        Assert.True(failedHandle.SoundReleased);
+        Assert.False(failedHandle.PinRetained);
+        Assert.True(failedHandle.Disposed);
+        Assert.True(failedHandle.Released);
+        Assert.True(failedHandle.Request.Asset.IsDisposed);
+        MusicCoordinatorSnapshot promoted = h.Coordinator.GetSnapshot();
+        Assert.Equal("playing", promoted.State);
+        Assert.Equal(older.BackgroundId, promoted.BackgroundId);
+        Assert.Equal(3, promoted.Generation);
+        Assert.Equal(0, promoted.RetainedCleanupCount);
+        Assert.False(promoted.HasPendingPreparation);
+        Assert.False(promoted.HasPendingStart);
+        Assert.Equal(3, h.Loader.Loads.Count);
+        Assert.Equal(3, h.Backend.Starts.Count);
+        Assert.Equal(3, h.Backend.Handles.Count);
+        Assert.Equal(2, h.Log.Diagnostics.Count);
+        MusicObservation retried = Assert.Single(h.Observer.Observations, o => o.Kind == "cleanup_retry_succeeded");
+        Assert.Equal(failed.BackgroundId, retried.BackgroundId);
+        Assert.Equal(2, retried.Generation);
+
+        FakeHandle promotedHandle = Assert.Single(h.Backend.Handles, handle => !ReferenceEquals(handle, olderHandle) && !ReferenceEquals(handle, failedHandle));
+        Assert.Equal(1, promotedHandle.StartPlaybackCount);
+        Assert.True(promotedHandle.Activated);
+        Assert.True(promotedHandle.Playing);
+        Assert.Equal(older.BackgroundId, promotedHandle.Request.BackgroundId);
+        Assert.Equal(6.0, promotedHandle.Request.Asset.MediaInfo.DurationSeconds);
+        MusicCoordinatorSnapshot playing = h.Coordinator.GetSnapshot();
+        Assert.Equal("playing", playing.State);
+        Assert.Equal(older.BackgroundId, playing.BackgroundId);
+        Assert.Equal(3, playing.Generation);
+        Assert.True(playing.SuppressionPermitted);
+        Assert.False(playing.HasRetainedCleanup);
+        MusicObservation started = Assert.Single(h.Observer.Observations, o => o.Kind == "playback_started" && o.BackgroundId == older.BackgroundId && o.Generation == 3);
+        Assert.Equal(0.0, started.PositionSeconds);
+        Assert.Equal(6.0, started.DurationSeconds);
+        h.Coordinator.Tick();
+        h.Coordinator.Tick();
+        Assert.Equal(3, h.Loader.Loads.Count);
+        Assert.Equal(3, h.Backend.Starts.Count);
+        Assert.Equal(1, promotedHandle.StartPlaybackCount);
+        Assert.Equal(2, h.Log.Diagnostics.Count);
+    }
+
+    [Fact]
+    public void CleanupBarrier_PersistentFailure_RemainsRetainedBlocksFallbackAndNeverFloodsLogs()
+    {
+        CoordinatorHarness h = NewHarness();
+        MusicDeclarationRegistration fallback = h.Register("m", "fallback", "fallback.mp3", MusicPlayback.Loop, true);
+        MusicDeclarationRegistration failed = h.Register("m", "failed", "failed.mp3", MusicPlayback.Loop, true);
+        h.ActivateAndStart(fallback.BackgroundId, 6.0);
+        FakeHandle failedHandle = h.ActivateAndStart(failed.BackgroundId, 5.0);
+        failedHandle.FailCleanupOnEveryAttemptStage = "channel";
+        failedHandle.ForcedObservation = MusicPlaybackObservation.Error("injected persistent channel failure.");
+        h.Coordinator.Tick();
+
+        for (int i = 0; i < 32; i++)
+        {
+            h.Coordinator.Tick();
+            MusicCoordinatorSnapshot snapshot = h.Coordinator.GetSnapshot();
+            Assert.Equal("none", snapshot.State);
+            Assert.Null(snapshot.BackgroundId);
+            Assert.False(snapshot.SuppressionPermitted);
+            Assert.Equal(1, snapshot.RetainedCleanupCount);
+            Assert.False(snapshot.HasPendingPreparation);
+            Assert.False(snapshot.HasPendingStart);
+        }
+
+        Assert.Equal(33, failedHandle.StopCount);
+        Assert.False(failedHandle.ChannelStopped);
+        Assert.True(failedHandle.Playing);
+        Assert.True(failedHandle.SoundHeld);
+        Assert.True(failedHandle.PinRetained);
+        Assert.False(failedHandle.Released);
+        Assert.False(failedHandle.Disposed);
+        Assert.False(failedHandle.Request.Asset.IsDisposed);
+        Assert.Equal(2, h.Loader.Loads.Count);
+        Assert.Equal(2, h.Backend.Starts.Count);
+        Assert.Equal(2, h.Backend.Handles.Count);
+        Assert.Equal(2, h.Log.Diagnostics.Count);
+        Assert.Single(h.Log.Diagnostics, d => d.Stage == "cleanup");
+        Assert.Single(h.Log.Diagnostics, d => d.Stage == "playback");
+        Assert.Single(h.Observer.Observations, o => o.Kind == "cleanup_failed");
+        Assert.DoesNotContain(h.Observer.Observations, o => o.Kind == "cleanup_retry_succeeded");
+        Assert.DoesNotContain(h.Observer.Observations, o => o.Kind == "owner_designated" && o.BackgroundId == fallback.BackgroundId && o.Generation > 1);
+        Assert.DoesNotContain(h.Observer.Observations, o => o.Kind == "playback_started" && o.BackgroundId == fallback.BackgroundId && o.Generation > 1);
+
+        h.Coordinator.Shutdown();
+        Assert.Equal(34, failedHandle.StopCount);
+        MusicCoordinatorSnapshot stopped = h.Coordinator.GetSnapshot();
+        Assert.True(stopped.Shutdown);
+        Assert.Equal(1, stopped.RetainedCleanupCount);
+        Assert.Equal("none", stopped.State);
+        Assert.Equal(2, h.Loader.Loads.Count);
+        Assert.Equal(2, h.Backend.Starts.Count);
+        Assert.Equal(2, h.Log.Diagnostics.Count);
+        Assert.Single(h.Observer.Observations, o => o.Kind == "shutdown" && o.Success == false);
+        Assert.Single(h.Observer.Observations, o => o.Kind == "cleanup_failed");
+
+        h.Coordinator.Shutdown();
+        Assert.Equal(35, failedHandle.StopCount);
+        Assert.Equal(1, h.Coordinator.GetSnapshot().RetainedCleanupCount);
+        Assert.Equal(2, h.Log.Diagnostics.Count);
+        Assert.Single(h.Observer.Observations, o => o.Kind == "cleanup_failed");
+        Assert.DoesNotContain(h.Observer.Observations, o => o.Kind == "cleanup_retry_succeeded");
+        Assert.Equal(2, h.Loader.Loads.Count);
+        Assert.Equal(2, h.Backend.Starts.Count);
+        Assert.False(failedHandle.Released);
+    }
+
+    [Fact]
+    public void CleanupBarrier_SupersedingOwnerBlocksOnlyUntilChannelStops_NotSilentNativeReleaseRetries()
+    {
+        CoordinatorHarness h = NewHarness();
+        MusicDeclarationRegistration a = h.Register("m", "a", "a.mp3", MusicPlayback.Loop, true);
+        MusicDeclarationRegistration b = h.Register("m", "b", "b.mp3", MusicPlayback.Loop, true);
+        FakeHandle aHandle = h.ActivateAndStart(a.BackgroundId, 4.0);
+        aHandle.CleanupFailureStages.Enqueue("sound");
+        aHandle.CleanupFailureStages.Enqueue("pin");
+        aHandle.CleanupFailureStages.Enqueue("asset");
+
+        h.Coordinator.SetActive(b.BackgroundId, true);
+        MusicCoordinatorSnapshot loading = h.Coordinator.GetSnapshot();
+        Assert.Equal("loading", loading.State);
+        Assert.Equal(b.BackgroundId, loading.BackgroundId);
+        Assert.Equal(2, loading.Generation);
+        Assert.True(loading.HasPendingPreparation);
+        Assert.Equal(1, loading.RetainedCleanupCount);
+        Assert.Equal(new[] { a.BackgroundId, b.BackgroundId }, loading.ActiveBackgroundIds);
+        Assert.Equal(1, aHandle.StopCount);
+        Assert.True(aHandle.ChannelStopped);
+        Assert.False(aHandle.Playing);
+        Assert.False(aHandle.Released);
+        Assert.True(aHandle.SoundHeld);
+        Assert.True(aHandle.PinRetained);
+        Assert.False(aHandle.Request.Asset.IsDisposed);
+        Assert.Equal(2, h.Loader.Loads.Count);
+        Assert.Equal(b.BackgroundId, h.Loader.Last.Request.BackgroundId);
+        Assert.Single(h.Backend.Starts);
+        MusicDiagnostic cleanupDiagnostic = Assert.Single(h.Log.Diagnostics);
+        Assert.Equal("cleanup", cleanupDiagnostic.Stage);
+        Assert.Equal(a.BackgroundId, cleanupDiagnostic.BackgroundId);
+        Assert.Contains("Sound.release failed", cleanupDiagnostic.Reason);
+        MusicObservation stopped = Assert.Single(h.Observer.Observations, o => o.Kind == "playback_stopped" && o.BackgroundId == a.BackgroundId);
+        Assert.False(stopped.Success);
+        Assert.Single(h.Observer.Observations, o => o.Kind == "owner_designated" && o.BackgroundId == b.BackgroundId && o.Generation == 2);
+
+        h.Loader.Last.CompleteSuccess(7.0);
+        h.Coordinator.Tick();
+        Assert.Equal(2, aHandle.StopCount);
+        Assert.True(aHandle.SoundReleased);
+        Assert.False(aHandle.SoundHeld);
+        Assert.True(aHandle.PinRetained);
+        Assert.False(aHandle.Disposed);
+        Assert.False(aHandle.Released);
+        Assert.False(aHandle.Request.Asset.IsDisposed);
+        FakeHandle bHandle = Assert.Single(h.Backend.Handles, handle => !ReferenceEquals(handle, aHandle));
+        Assert.True(bHandle.Activated);
+        Assert.True(bHandle.Playing);
+        Assert.Equal(1, bHandle.StartPlaybackCount);
+        Assert.Equal(7.0, bHandle.Request.Asset.MediaInfo.DurationSeconds);
+        Assert.Equal(b.BackgroundId, bHandle.Request.BackgroundId);
+        Assert.Equal(1, aHandle.StartPlaybackCount);
+        Assert.Equal(2, h.Backend.Starts.Count);
+        Assert.Equal(2, h.Backend.Handles.Count);
+        MusicCoordinatorSnapshot playing = h.Coordinator.GetSnapshot();
+        Assert.Equal("playing", playing.State);
+        Assert.Equal(b.BackgroundId, playing.BackgroundId);
+        Assert.Equal(2, playing.Generation);
+        Assert.True(playing.SuppressionPermitted);
+        Assert.Equal(1, playing.RetainedCleanupCount);
+        Assert.Single(h.Log.Diagnostics);
+        Assert.Single(h.Observer.Observations, o => o.Kind == "cleanup_failed" && o.BackgroundId == a.BackgroundId);
+        Assert.DoesNotContain(h.Observer.Observations, o => o.Kind == "cleanup_retry_succeeded");
+        MusicObservation started = Assert.Single(h.Observer.Observations, o => o.Kind == "playback_started" && o.BackgroundId == b.BackgroundId);
+        Assert.Equal(2, started.Generation);
+        Assert.Equal(0.0, started.PositionSeconds);
+
+        h.Coordinator.Tick();
+        Assert.Equal(3, aHandle.StopCount);
+        Assert.True(aHandle.SoundReleased);
+        Assert.False(aHandle.PinRetained);
+        Assert.False(aHandle.Disposed);
+        Assert.False(aHandle.Released);
+        Assert.False(aHandle.Request.Asset.IsDisposed);
+        Assert.Equal(1, h.Coordinator.GetSnapshot().RetainedCleanupCount);
+        Assert.Equal("playing", h.Coordinator.GetSnapshot().State);
+        Assert.Equal(b.BackgroundId, h.Coordinator.GetSnapshot().BackgroundId);
+        Assert.Equal(1, bHandle.StartPlaybackCount);
+        Assert.Equal(2, h.Backend.Starts.Count);
+        Assert.Equal(2, h.Backend.Handles.Count);
+        Assert.Single(h.Log.Diagnostics);
+        Assert.DoesNotContain(h.Observer.Observations, o => o.Kind == "cleanup_retry_succeeded");
+
+        h.Coordinator.Tick();
+        Assert.Equal(4, aHandle.StopCount);
+        Assert.False(aHandle.PinRetained);
+        Assert.True(aHandle.Disposed);
+        Assert.True(aHandle.Released);
+        Assert.True(aHandle.Request.Asset.IsDisposed);
+        Assert.Equal(0, h.Coordinator.GetSnapshot().RetainedCleanupCount);
+        Assert.Equal(1, bHandle.StartPlaybackCount);
+        Assert.Equal(2, h.Backend.Starts.Count);
+        Assert.Equal(2, h.Backend.Handles.Count);
+        MusicObservation retry = Assert.Single(h.Observer.Observations, o => o.Kind == "cleanup_retry_succeeded");
+        Assert.Equal(a.BackgroundId, retry.BackgroundId);
+        Assert.Equal(1, retry.Generation);
+        Assert.Equal(2, h.Loader.Loads.Count);
+        Assert.Single(h.Log.Diagnostics);
+        h.Coordinator.Tick();
+        Assert.Equal(1, bHandle.StartPlaybackCount);
+        Assert.Equal(2, h.Loader.Loads.Count);
+        Assert.Equal(2, h.Backend.Starts.Count);
+    }
+
+    [Fact]
+    public void CleanupBarrier_PendingPreparedStart_StaysPausedThroughFailedRetryThenActivatesOnce()
+    {
+        CoordinatorHarness h = NewHarness();
+        h.Backend.DeferStarts = true;
+        MusicDeclarationRegistration a = h.Register("m", "a", "a.mp3", MusicPlayback.Loop);
+        MusicDeclarationRegistration b = h.Register("m", "b", "b.mp3", MusicPlayback.Loop);
+        h.Coordinator.SetActive(a.BackgroundId, true);
+        h.Loader.Last.CompleteSuccess(5.0);
+        h.Coordinator.Tick();
+        FakeStart oldOperation = Assert.Single(h.Backend.StartOperations);
+        h.Coordinator.SetActive(b.BackgroundId, true);
+        Assert.Equal(1, oldOperation.CancelCount);
+        h.Loader.Last.CompleteSuccess(7.0);
+        h.Coordinator.Tick();
+        FakeStart currentOperation = h.Backend.StartOperations[1];
+
+        oldOperation.CompleteSuccess();
+        FakeHandle stale = Assert.IsType<FakeHandle>(oldOperation.PreparedHandle);
+        stale.CleanupFailureStages.Enqueue("channel");
+        stale.CleanupFailureStages.Enqueue("sound");
+        h.Coordinator.Tick();
+        Assert.Equal(1, stale.StopCount);
+        Assert.False(stale.ChannelStopped);
+        Assert.False(stale.Released);
+        Assert.True(stale.SoundHeld);
+        Assert.False(stale.Request.Asset.IsDisposed);
+        Assert.Equal(1, h.Coordinator.GetSnapshot().RetainedCleanupCount);
+        Assert.Single(h.Log.Diagnostics);
+
+        currentOperation.CompleteSuccess();
+        FakeHandle preparedB = Assert.IsType<FakeHandle>(currentOperation.PreparedHandle);
+        Assert.True(currentOperation.CallbackInvoked);
+        Assert.False(preparedB.Activated);
+        Assert.False(preparedB.Playing);
+        Assert.Equal(0, preparedB.StartPlaybackCount);
+        Assert.Empty(h.Backend.Handles);
+        h.Coordinator.Tick();
+
+        Assert.Equal(2, stale.StopCount);
+        Assert.True(stale.ChannelStopped);
+        Assert.False(stale.Released);
+        Assert.False(stale.SoundReleased);
+        Assert.True(stale.SoundHeld);
+        Assert.True(stale.PinRetained);
+        Assert.False(stale.Request.Asset.IsDisposed);
+        Assert.Same(preparedB, Assert.Single(h.Backend.Handles));
+        Assert.True(preparedB.Activated);
+        Assert.True(preparedB.Playing);
+        Assert.Equal(1, preparedB.StartPlaybackCount);
+        Assert.Equal(0, stale.StartPlaybackCount);
+        MusicCoordinatorSnapshot playing = h.Coordinator.GetSnapshot();
+        Assert.Equal("playing", playing.State);
+        Assert.Equal(b.BackgroundId, playing.BackgroundId);
+        Assert.Equal(2, playing.Generation);
+        Assert.False(playing.HasPendingStart);
+        Assert.True(playing.HasPlaybackHandle);
+        Assert.Equal(1, playing.RetainedCleanupCount);
+        Assert.Equal(2, h.Backend.Starts.Count);
+        Assert.Equal(2, h.Loader.Loads.Count);
+        Assert.Single(h.Log.Diagnostics);
+        Assert.Single(h.Observer.Observations, o => o.Kind == "cleanup_failed");
+        Assert.DoesNotContain(h.Observer.Observations, o => o.Kind == "cleanup_retry_succeeded");
+        MusicObservation started = Assert.Single(h.Observer.Observations, o => o.Kind == "playback_started" && o.BackgroundId == b.BackgroundId);
+        Assert.Equal(2, started.Generation);
+        Assert.Equal(0.0, started.PositionSeconds);
+
+        h.Coordinator.Tick();
+        Assert.Equal(3, stale.StopCount);
+        Assert.True(stale.Released);
+        Assert.True(stale.Disposed);
+        Assert.True(stale.Request.Asset.IsDisposed);
+        Assert.Same(preparedB, Assert.Single(h.Backend.Handles));
+        Assert.True(preparedB.Activated);
+        Assert.True(preparedB.Playing);
+        Assert.Equal(1, preparedB.StartPlaybackCount);
+        Assert.Equal(0, stale.StartPlaybackCount);
+        MusicCoordinatorSnapshot cleaned = h.Coordinator.GetSnapshot();
+        Assert.Equal("playing", cleaned.State);
+        Assert.Equal(b.BackgroundId, cleaned.BackgroundId);
+        Assert.Equal(2, cleaned.Generation);
+        Assert.False(cleaned.HasPendingStart);
+        Assert.True(cleaned.HasPlaybackHandle);
+        Assert.Equal(0, cleaned.RetainedCleanupCount);
+        Assert.Equal(2, h.Backend.Starts.Count);
+        Assert.Equal(2, h.Loader.Loads.Count);
+        Assert.Single(h.Log.Diagnostics);
+        Assert.Single(h.Observer.Observations, o => o.Kind == "cleanup_retry_succeeded");
+        Assert.Single(h.Observer.Observations, o => o.Kind == "playback_started" && o.BackgroundId == b.BackgroundId);
+        h.Coordinator.Tick();
+        Assert.Equal(1, preparedB.StartPlaybackCount);
+        Assert.Equal(2, h.Backend.Starts.Count);
+        Assert.Equal(2, h.Loader.Loads.Count);
+    }
+
+    [Theory]
+    [InlineData("sound")]
+    [InlineData("pin")]
+    [InlineData("asset")]
+    public void CompletedOnce_PersistentSilentReleaseFailure_RetainsOwnershipWithoutBlockingOlderFallback(string stage)
+    {
+        CoordinatorHarness h = NewHarness();
+        MusicDeclarationRegistration older = h.Register("m", "older", "older.mp3", MusicPlayback.Loop, true);
+        MusicDeclarationRegistration once = h.Register("m", "once", "once.wav", MusicPlayback.Once, true);
+        FakeHandle olderHandle = h.ActivateAndStart(older.BackgroundId, 6.0);
+        FakeHandle onceHandle = h.ActivateAndStart(once.BackgroundId, 5.0);
+        Assert.True(olderHandle.Released);
+        Assert.Contains(onceHandle, h.Backend.Handles);
+
+        h.Clock.Advance(5.1);
+        onceHandle.Playing = false;
+        onceHandle.PositionSeconds = 5.0;
+        onceHandle.FailCleanupOnEveryAttemptStage = stage;
+        h.Coordinator.Tick();
+
+        MusicCoordinatorSnapshot completed = h.Coordinator.GetSnapshot();
+        Assert.Equal("completed", completed.State);
+        Assert.Equal(once.BackgroundId, completed.BackgroundId);
+        Assert.Equal(2, completed.Generation);
+        Assert.True(completed.SuppressionPermitted);
+        Assert.Equal(1, completed.RetainedCleanupCount);
+        Assert.Equal(1, onceHandle.StopCount);
+        Assert.True(onceHandle.ChannelStopped);
+        Assert.False(onceHandle.Released);
+        Assert.False(onceHandle.Disposed);
+        Assert.False(onceHandle.Request.Asset.IsDisposed);
+        if (stage == "sound")
+        {
+            Assert.False(onceHandle.SoundReleased);
+            Assert.True(onceHandle.SoundHeld);
+            Assert.True(onceHandle.PinRetained);
+        }
+        else if (stage == "pin")
+        {
+            Assert.True(onceHandle.SoundReleased);
+            Assert.False(onceHandle.SoundHeld);
+            Assert.True(onceHandle.PinRetained);
+        }
+        else
+        {
+            Assert.True(onceHandle.SoundReleased);
+            Assert.False(onceHandle.SoundHeld);
+            Assert.False(onceHandle.PinRetained);
+        }
+        MusicObservation natural = Assert.Single(h.Observer.Observations, o => o.Kind == "natural_completed");
+        Assert.Equal(once.BackgroundId, natural.BackgroundId);
+        Assert.Equal(2, natural.Generation);
+        MusicDiagnostic cleanupDiagnostic = Assert.Single(h.Log.Diagnostics);
+        Assert.Equal("cleanup", cleanupDiagnostic.Stage);
+        Assert.Equal(once.BackgroundId, cleanupDiagnostic.BackgroundId);
+        Assert.Single(h.Observer.Observations, o => o.Kind == "cleanup_failed" && o.BackgroundId == once.BackgroundId);
+        Assert.DoesNotContain(h.Observer.Observations, o => o.Kind == "cleanup_retry_succeeded");
+        Assert.Equal(2, h.Loader.Loads.Count);
+        Assert.Equal(2, h.Backend.Starts.Count);
+        Assert.Equal(2, h.Backend.Handles.Count);
+
+        // The completed Once remains the silent resident owner while its release retries quietly.
+        h.Coordinator.Tick();
+        Assert.Equal(2, onceHandle.StopCount);
+        Assert.Equal("completed", h.Coordinator.GetSnapshot().State);
+        Assert.Equal(once.BackgroundId, h.Coordinator.GetSnapshot().BackgroundId);
+        Assert.Equal(1, h.Coordinator.GetSnapshot().RetainedCleanupCount);
+        Assert.Equal(2, h.Loader.Loads.Count);
+        Assert.Equal(2, h.Backend.Starts.Count);
+        Assert.Single(h.Log.Diagnostics);
+
+        h.Coordinator.SetActive(once.BackgroundId, false);
+        MusicCoordinatorSnapshot loading = h.Coordinator.GetSnapshot();
+        Assert.Equal("loading", loading.State);
+        Assert.Equal(older.BackgroundId, loading.BackgroundId);
+        Assert.Equal(3, loading.Generation);
+        Assert.False(loading.SuppressionPermitted);
+        Assert.Equal(1, loading.RetainedCleanupCount);
+        Assert.True(loading.HasPendingPreparation);
+        Assert.Equal(3, h.Loader.Loads.Count);
+        Assert.Equal(older.BackgroundId, h.Loader.Last.Request.BackgroundId);
+        Assert.Equal(3, h.Loader.Last.Request.Generation);
+        Assert.Equal(2, h.Backend.Starts.Count);
+        Assert.False(onceHandle.Released);
+
+        h.Loader.Last.CompleteSuccess(6.0);
+        h.Coordinator.Tick();
+        FakeHandle fallbackHandle = Assert.Single(h.Backend.Handles, handle => !ReferenceEquals(handle, olderHandle) && !ReferenceEquals(handle, onceHandle));
+        Assert.True(fallbackHandle.Activated);
+        Assert.True(fallbackHandle.Playing);
+        Assert.Equal(1, fallbackHandle.StartPlaybackCount);
+        Assert.Equal(older.BackgroundId, fallbackHandle.Request.BackgroundId);
+        Assert.Equal(6.0, fallbackHandle.Request.Asset.MediaInfo.DurationSeconds);
+        Assert.Equal(0.0, fallbackHandle.PositionSeconds);
+        Assert.Equal(3, onceHandle.StopCount);
+        Assert.Equal(1, onceHandle.StartPlaybackCount);
+        Assert.False(onceHandle.Released);
+        Assert.False(onceHandle.Disposed);
+        Assert.False(onceHandle.Request.Asset.IsDisposed);
+        Assert.Equal(1, olderHandle.StartPlaybackCount);
+        MusicCoordinatorSnapshot playing = h.Coordinator.GetSnapshot();
+        Assert.Equal("playing", playing.State);
+        Assert.Equal(older.BackgroundId, playing.BackgroundId);
+        Assert.Equal(3, playing.Generation);
+        Assert.True(playing.SuppressionPermitted);
+        Assert.True(playing.HasPlaybackHandle);
+        Assert.Equal(1, playing.RetainedCleanupCount);
+        Assert.Equal(3, h.Loader.Loads.Count);
+        Assert.Equal(3, h.Backend.Starts.Count);
+        Assert.Equal(3, h.Backend.Handles.Count);
+        Assert.Single(h.Log.Diagnostics, d => d.Stage == "cleanup" && d.BackgroundId == once.BackgroundId);
+        Assert.Single(h.Observer.Observations, o => o.Kind == "cleanup_failed" && o.BackgroundId == once.BackgroundId);
+        Assert.DoesNotContain(h.Observer.Observations, o => o.Kind == "cleanup_retry_succeeded");
+        MusicObservation started = Assert.Single(h.Observer.Observations, o => o.Kind == "playback_started" && o.BackgroundId == older.BackgroundId && o.Generation == 3);
+        Assert.Equal(3, started.Generation);
+        Assert.Equal(0.0, started.PositionSeconds);
+
+        h.Coordinator.Tick();
+        h.Coordinator.Tick();
+        Assert.Equal(5, onceHandle.StopCount);
+        Assert.Equal(1, h.Coordinator.GetSnapshot().RetainedCleanupCount);
+        Assert.Equal(1, fallbackHandle.StartPlaybackCount);
+        Assert.Equal(3, h.Backend.Starts.Count);
+        Assert.Equal(3, h.Loader.Loads.Count);
+        Assert.Single(h.Log.Diagnostics);
+        Assert.DoesNotContain(h.Observer.Observations, o => o.Kind == "cleanup_retry_succeeded");
+
+        onceHandle.FailCleanupOnEveryAttemptStage = null;
+        h.Coordinator.Tick();
+        Assert.True(onceHandle.Released);
+        Assert.True(onceHandle.Disposed);
+        Assert.True(onceHandle.Request.Asset.IsDisposed);
+        Assert.Equal(6, onceHandle.StopCount);
+        Assert.Equal(0, h.Coordinator.GetSnapshot().RetainedCleanupCount);
+        Assert.Equal("playing", h.Coordinator.GetSnapshot().State);
+        Assert.Equal(1, fallbackHandle.StartPlaybackCount);
+        Assert.Equal(3, h.Backend.Starts.Count);
+        Assert.Single(h.Log.Diagnostics);
+        MusicObservation retry = Assert.Single(h.Observer.Observations, o => o.Kind == "cleanup_retry_succeeded");
+        Assert.Equal(once.BackgroundId, retry.BackgroundId);
+        Assert.Equal(2, retry.Generation);
+    }
+
+    [Fact]
+    public void CleanupBarrier_DrainsStaleResultsImmediately_AndDiscardsSupersededDeferredStart()
+    {
+        CoordinatorHarness h = NewHarness();
+        h.Backend.DeferStarts = true;
+        MusicDeclarationRegistration a = h.Register("m", "a", "a.mp3", MusicPlayback.Loop, true);
+        MusicDeclarationRegistration c = h.Register("m", "c", "c.mp3", MusicPlayback.Loop, true);
+        MusicDeclarationRegistration b = h.Register("m", "b", "b.mp3", MusicPlayback.Loop, true);
+        MusicDeclarationRegistration e = h.Register("m", "e", "e.mp3", MusicPlayback.Loop, true);
+        h.Coordinator.SetActive(a.BackgroundId, true);
+        h.Loader.Last.CompleteSuccess(5.0);
+        h.Coordinator.Tick();
+        h.Coordinator.SetActive(c.BackgroundId, true);
+        h.Loader.Last.CompleteSuccess(6.0);
+        h.Coordinator.Tick();
+        h.Coordinator.SetActive(b.BackgroundId, true);
+        h.Loader.Last.CompleteSuccess(7.0);
+        h.Coordinator.Tick();
+        Assert.Equal(3, h.Backend.StartOperations.Count);
+        Assert.Equal(3, h.Loader.Loads.Count);
+        Assert.Equal(3, h.Backend.Starts.Count);
+        FakeStart oldOperation = h.Backend.StartOperations[0];
+        FakeStart staleOtherOperation = h.Backend.StartOperations[1];
+        FakeStart currentOperation = h.Backend.StartOperations[2];
+        Assert.Equal(1, oldOperation.CancelCount);
+        Assert.Equal(1, staleOtherOperation.CancelCount);
+        Assert.Equal(0, currentOperation.CancelCount);
+        Assert.Empty(h.Backend.Handles);
+
+        oldOperation.CompleteSuccess();
+        FakeHandle staleA = Assert.IsType<FakeHandle>(oldOperation.PreparedHandle);
+        staleA.FailCleanupOnEveryAttemptStage = "channel";
+        h.Coordinator.Tick();
+        Assert.Equal(1, staleA.StopCount);
+        Assert.False(staleA.ChannelStopped);
+        Assert.False(staleA.Released);
+        Assert.True(staleA.SoundHeld);
+        Assert.True(staleA.PinRetained);
+        Assert.False(staleA.Request.Asset.IsDisposed);
+        Assert.Equal(1, h.Coordinator.GetSnapshot().RetainedCleanupCount);
+        Assert.Single(h.Log.Diagnostics);
+
+        // Deliver a stale result and the still-current result while the channel barrier is active.
+        staleOtherOperation.CompleteSuccess();
+        FakeHandle staleC = Assert.IsType<FakeHandle>(staleOtherOperation.PreparedHandle);
+        currentOperation.CompleteSuccess();
+        FakeHandle preparedB = Assert.IsType<FakeHandle>(currentOperation.PreparedHandle);
+        Assert.True(staleOtherOperation.CallbackInvoked);
+        Assert.True(currentOperation.CallbackInvoked);
+        h.Coordinator.Tick();
+
+        Assert.Equal(2, staleA.StopCount);
+        Assert.False(staleA.ChannelStopped);
+        Assert.False(staleA.Released);
+        Assert.Equal(1, staleC.StopCount);
+        Assert.True(staleC.Released);
+        Assert.True(staleC.Disposed);
+        Assert.True(staleC.Request.Asset.IsDisposed);
+        Assert.False(staleC.Activated);
+        Assert.Equal(0, staleC.StartPlaybackCount);
+        Assert.False(preparedB.Activated);
+        Assert.False(preparedB.Playing);
+        Assert.Equal(0, preparedB.StartPlaybackCount);
+        Assert.Equal(0, preparedB.StopCount);
+        Assert.True(preparedB.SoundHeld);
+        Assert.True(preparedB.PinRetained);
+        Assert.False(preparedB.Released);
+        Assert.False(preparedB.Request.Asset.IsDisposed);
+        Assert.Empty(h.Backend.Handles);
+        MusicCoordinatorSnapshot deferred = h.Coordinator.GetSnapshot();
+        Assert.Equal("loading", deferred.State);
+        Assert.Equal(b.BackgroundId, deferred.BackgroundId);
+        Assert.Equal(3, deferred.Generation);
+        Assert.True(deferred.HasPendingStart);
+        Assert.False(deferred.HasPlaybackHandle);
+        Assert.Equal(1, deferred.RetainedCleanupCount);
+        Assert.Equal(3, h.Loader.Loads.Count);
+        Assert.Equal(3, h.Backend.Starts.Count);
+        Assert.Equal(3, h.Backend.PreparedHandles.Count);
+        MusicDiagnostic cleanupDiagnostic = Assert.Single(h.Log.Diagnostics);
+        Assert.Equal("cleanup", cleanupDiagnostic.Stage);
+        Assert.Equal(a.BackgroundId, cleanupDiagnostic.BackgroundId);
+        Assert.Single(h.Observer.Observations, o => o.Kind == "cleanup_failed" && o.BackgroundId == a.BackgroundId);
+        Assert.Single(h.Observer.Observations, o => o.Kind == "stale_start_discarded" && o.BackgroundId == a.BackgroundId && o.Generation == 1);
+        Assert.Single(h.Observer.Observations, o => o.Kind == "stale_start_discarded" && o.BackgroundId == c.BackgroundId && o.Generation == 2);
+        Assert.DoesNotContain(h.Observer.Observations, o => o.Kind == "stale_start_discarded" && o.BackgroundId == b.BackgroundId);
+        Assert.DoesNotContain(h.Observer.Observations, o => o.Kind == "playback_started");
+        Assert.DoesNotContain(h.Observer.Observations, o => o.Kind == "cleanup_retry_succeeded");
+
+        // Superseding the deferred preparation reaches ownership through ReleaseCurrentOwner.
+        h.Coordinator.SetActive(e.BackgroundId, true);
+        Assert.Equal(1, currentOperation.CancelCount);
+        Assert.True(preparedB.Released);
+        Assert.True(preparedB.Disposed);
+        Assert.True(preparedB.Request.Asset.IsDisposed);
+        Assert.False(preparedB.Activated);
+        Assert.Equal(0, preparedB.StartPlaybackCount);
+        Assert.False(preparedB.Playing);
+        MusicCoordinatorSnapshot blocked = h.Coordinator.GetSnapshot();
+        Assert.Equal("none", blocked.State);
+        Assert.Null(blocked.BackgroundId);
+        Assert.False(blocked.SuppressionPermitted);
+        Assert.False(blocked.HasPendingStart);
+        Assert.Equal(1, blocked.RetainedCleanupCount);
+        Assert.Equal(3, h.Loader.Loads.Count);
+        Assert.Equal(3, h.Backend.Starts.Count);
+        Assert.Empty(h.Backend.Handles);
+        Assert.Single(h.Log.Diagnostics);
+        Assert.Single(h.Observer.Observations, o => o.Kind == "stale_start_discarded" && o.BackgroundId == b.BackgroundId && o.Generation == 3);
+        Assert.DoesNotContain(h.Observer.Observations, o => o.Kind == "owner_designated" && o.BackgroundId == e.BackgroundId);
+        Assert.DoesNotContain(h.Observer.Observations, o => o.Kind == "playback_started");
+
+        // Once the old channel stop is confirmed, the newest eligible candidate is designated once.
+        staleA.FailCleanupOnEveryAttemptStage = null;
+        h.Coordinator.Tick();
+        Assert.Equal(3, staleA.StopCount);
+        Assert.True(staleA.Released);
+        Assert.True(staleA.Disposed);
+        Assert.True(staleA.Request.Asset.IsDisposed);
+        MusicCoordinatorSnapshot loading = h.Coordinator.GetSnapshot();
+        Assert.Equal("loading", loading.State);
+        Assert.Equal(e.BackgroundId, loading.BackgroundId);
+        Assert.Equal(4, loading.Generation);
+        Assert.False(loading.HasPendingStart);
+        Assert.True(loading.HasPendingPreparation);
+        Assert.Equal(0, loading.RetainedCleanupCount);
+        Assert.Equal(4, h.Loader.Loads.Count);
+        Assert.Equal(e.BackgroundId, h.Loader.Last.Request.BackgroundId);
+        Assert.Equal(4, h.Loader.Last.Request.Generation);
+        Assert.Equal(3, h.Backend.Starts.Count);
+        Assert.Empty(h.Backend.Handles);
+        Assert.Single(h.Log.Diagnostics);
+        MusicObservation retry = Assert.Single(h.Observer.Observations, o => o.Kind == "cleanup_retry_succeeded");
+        Assert.Equal(a.BackgroundId, retry.BackgroundId);
+        Assert.Equal(1, retry.Generation);
+
+        h.Loader.Last.CompleteSuccess(8.0);
+        h.Coordinator.Tick();
+        FakeStart newestOperation = h.Backend.StartOperations[h.Backend.StartOperations.Count - 1];
+        Assert.False(newestOperation.CallbackInvoked);
+        newestOperation.CompleteSuccess();
+        h.Coordinator.Tick();
+        FakeHandle handleE = Assert.Single(h.Backend.Handles);
+        Assert.True(handleE.Activated);
+        Assert.True(handleE.Playing);
+        Assert.Equal(1, handleE.StartPlaybackCount);
+        Assert.Equal(e.BackgroundId, handleE.Request.BackgroundId);
+        Assert.False(preparedB.Activated);
+        Assert.False(staleC.Activated);
+        Assert.False(staleA.Activated);
+        Assert.Equal(0, preparedB.StartPlaybackCount);
+        Assert.Equal(0, staleC.StartPlaybackCount);
+        Assert.Equal(0, staleA.StartPlaybackCount);
+        MusicCoordinatorSnapshot playing = h.Coordinator.GetSnapshot();
+        Assert.Equal("playing", playing.State);
+        Assert.Equal(e.BackgroundId, playing.BackgroundId);
+        Assert.Equal(4, playing.Generation);
+        Assert.False(playing.HasPendingStart);
+        Assert.True(playing.HasPlaybackHandle);
+        Assert.Equal(0, playing.RetainedCleanupCount);
+        Assert.Equal(4, h.Loader.Loads.Count);
+        Assert.Equal(4, h.Backend.Starts.Count);
+        Assert.Single(h.Log.Diagnostics);
+        MusicObservation started = Assert.Single(h.Observer.Observations, o => o.Kind == "playback_started");
+        Assert.Equal(e.BackgroundId, started.BackgroundId);
+        Assert.Equal(4, started.Generation);
+        Assert.Equal(0.0, started.PositionSeconds);
+        h.Coordinator.Tick();
+        Assert.Equal(1, handleE.StartPlaybackCount);
+        Assert.Equal(4, h.Backend.Starts.Count);
+        Assert.Equal(4, h.Loader.Loads.Count);
+    }
+
+    [Fact]
+    public void Shutdown_CleansDeferredPreparedStart_WhileAudibleBarrierRemainsRetained()
+    {
+        CoordinatorHarness h = NewHarness();
+        h.Backend.DeferStarts = true;
+        MusicDeclarationRegistration a = h.Register("m", "a", "a.mp3", MusicPlayback.Loop);
+        MusicDeclarationRegistration b = h.Register("m", "b", "b.mp3", MusicPlayback.Loop);
+        h.Coordinator.SetActive(a.BackgroundId, true);
+        h.Loader.Last.CompleteSuccess(5.0);
+        h.Coordinator.Tick();
+        h.Coordinator.SetActive(b.BackgroundId, true);
+        h.Loader.Last.CompleteSuccess(6.0);
+        h.Coordinator.Tick();
+        FakeStart oldOperation = h.Backend.StartOperations[0];
+        FakeStart currentOperation = h.Backend.StartOperations[1];
+        Assert.Equal(1, oldOperation.CancelCount);
+        Assert.Equal(0, currentOperation.CancelCount);
+
+        oldOperation.CompleteSuccess();
+        FakeHandle staleA = Assert.IsType<FakeHandle>(oldOperation.PreparedHandle);
+        staleA.FailCleanupOnEveryAttemptStage = "channel";
+        h.Coordinator.Tick();
+        Assert.Equal(1, staleA.StopCount);
+        Assert.False(staleA.ChannelStopped);
+        Assert.Equal(1, h.Coordinator.GetSnapshot().RetainedCleanupCount);
+        Assert.Single(h.Observer.Observations, o => o.Kind == "stale_start_discarded" && o.BackgroundId == a.BackgroundId);
+
+        currentOperation.CompleteSuccess();
+        FakeHandle preparedB = Assert.IsType<FakeHandle>(currentOperation.PreparedHandle);
+        Assert.True(currentOperation.CallbackInvoked);
+        h.Coordinator.Tick();
+        Assert.Equal(2, staleA.StopCount);
+        Assert.False(staleA.ChannelStopped);
+        Assert.False(preparedB.Activated);
+        Assert.False(preparedB.Playing);
+        Assert.Equal(0, preparedB.StartPlaybackCount);
+        Assert.Equal(0, preparedB.StopCount);
+        Assert.True(preparedB.SoundHeld);
+        Assert.True(preparedB.PinRetained);
+        Assert.False(preparedB.Released);
+        Assert.False(preparedB.Request.Asset.IsDisposed);
+        Assert.Empty(h.Backend.Handles);
+        MusicCoordinatorSnapshot deferred = h.Coordinator.GetSnapshot();
+        Assert.Equal("loading", deferred.State);
+        Assert.Equal(b.BackgroundId, deferred.BackgroundId);
+        Assert.Equal(2, deferred.Generation);
+        Assert.True(deferred.HasPendingStart);
+        Assert.Equal(1, deferred.RetainedCleanupCount);
+        Assert.Equal(2, h.Loader.Loads.Count);
+        Assert.Equal(2, h.Backend.Starts.Count);
+        Assert.Single(h.Log.Diagnostics);
+        Assert.DoesNotContain(h.Observer.Observations, o => o.Kind == "stale_start_discarded" && o.BackgroundId == b.BackgroundId);
+
+        h.Coordinator.Shutdown();
+        Assert.Equal(1, currentOperation.CancelCount);
+        Assert.True(preparedB.Released);
+        Assert.True(preparedB.Disposed);
+        Assert.True(preparedB.Request.Asset.IsDisposed);
+        Assert.False(preparedB.Activated);
+        Assert.False(preparedB.Playing);
+        Assert.Equal(0, preparedB.StartPlaybackCount);
+        Assert.Equal(3, staleA.StopCount);
+        Assert.False(staleA.ChannelStopped);
+        Assert.False(staleA.Released);
+        Assert.False(staleA.Disposed);
+        Assert.False(staleA.Request.Asset.IsDisposed);
+        Assert.Empty(h.Backend.Handles);
+        MusicCoordinatorSnapshot stopped = h.Coordinator.GetSnapshot();
+        Assert.True(stopped.Shutdown);
+        Assert.Equal("none", stopped.State);
+        Assert.Null(stopped.BackgroundId);
+        Assert.False(stopped.HasPendingStart);
+        Assert.False(stopped.HasPendingPreparation);
+        Assert.Equal(1, stopped.RetainedCleanupCount);
+        Assert.Equal(2, h.Loader.Loads.Count);
+        Assert.Equal(2, h.Backend.Starts.Count);
+        Assert.Single(h.Log.Diagnostics);
+        Assert.Single(h.Observer.Observations, o => o.Kind == "cleanup_failed" && o.BackgroundId == a.BackgroundId);
+        Assert.Single(h.Observer.Observations, o => o.Kind == "shutdown" && o.Success == false);
+        Assert.DoesNotContain(h.Observer.Observations, o => o.Kind == "playback_started");
+        Assert.DoesNotContain(h.Observer.Observations, o => o.Kind == "cleanup_retry_succeeded");
+        Assert.DoesNotContain(h.Observer.Observations, o => o.Kind == "stale_start_discarded" && o.BackgroundId == b.BackgroundId);
+
+        h.Coordinator.Shutdown();
+        Assert.Equal(4, staleA.StopCount);
+        Assert.False(staleA.Released);
+        Assert.Equal(1, h.Coordinator.GetSnapshot().RetainedCleanupCount);
+        Assert.True(h.Coordinator.GetSnapshot().Shutdown);
+        Assert.True(preparedB.Released);
+        Assert.Equal(2, h.Loader.Loads.Count);
+        Assert.Equal(2, h.Backend.Starts.Count);
+        Assert.Empty(h.Backend.Handles);
+        Assert.Single(h.Log.Diagnostics);
+        Assert.Single(h.Observer.Observations, o => o.Kind == "cleanup_failed" && o.BackgroundId == a.BackgroundId);
+        Assert.Equal(2, h.Observer.Observations.Count(o => o.Kind == "shutdown" && o.Success == false));
+        Assert.DoesNotContain(h.Observer.Observations, o => o.Kind == "cleanup_retry_succeeded");
+        Assert.DoesNotContain(h.Observer.Observations, o => o.Kind == "playback_started");
+    }
 }
 
 internal static class MusicTestAssertions

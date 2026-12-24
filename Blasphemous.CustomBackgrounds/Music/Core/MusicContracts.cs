@@ -326,12 +326,17 @@ internal interface IMusicAssetLoader
 
 internal sealed class MusicCleanupResult
 {
-    private MusicCleanupResult(string error)
+    private MusicCleanupResult(string error, bool couldStillBeAudible)
     {
         Error = error;
+        CouldStillBeAudible = couldStillBeAudible;
     }
 
     public string Error { get; private set; }
+
+    // True only while stopping playback has not been confirmed. Native/managed resources that
+    // remain after the channel is known stopped are still retained for cleanup, but are silent.
+    public bool CouldStillBeAudible { get; private set; }
 
     public bool IsClean
     {
@@ -340,12 +345,13 @@ internal sealed class MusicCleanupResult
 
     public static MusicCleanupResult Ok()
     {
-        return new MusicCleanupResult(null);
+        return new MusicCleanupResult(null, false);
     }
 
-    public static MusicCleanupResult Failed(string error)
+    // Unknown or thrown cleanup has no proof that output stopped; default conservatively.
+    public static MusicCleanupResult Failed(string error, bool couldStillBeAudible = true)
     {
-        return new MusicCleanupResult(error ?? "playback cleanup failed");
+        return new MusicCleanupResult(error ?? "playback cleanup failed", couldStillBeAudible);
     }
 }
 

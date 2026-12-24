@@ -70,6 +70,7 @@ internal sealed class MusicCoordinator
         public long? Generation;
         public bool Induced;
         public bool FailureReported;
+        public bool CouldStillBeAudible;
     }
 
     private readonly IMusicAssetLoader _loader;
@@ -95,6 +96,7 @@ internal sealed class MusicCoordinator
     private IMusicAssetPreparation _pendingPreparation;
     private IMusicPlaybackHandle _handle;
     private PendingStartContext _pendingStartContext;
+    private StartInboxItem _deferredStart;
     private double _actualDurationSeconds;
     private double _startedAtSeconds;
     private double _finishedElapsedSeconds;
@@ -314,21 +316,21 @@ internal sealed class MusicCoordinator
         IMusicAssetPreparation pending = _pendingPreparation;
         MusicLoadAttemptToken token = _currentToken;
         PendingStartContext pendingStartContext = _pendingStartContext;
+        StartInboxItem deferredStart = _deferredStart;
 
         _pendingPreparation = null;
         _currentToken = null;
         _pendingStartContext = null;
+        _deferredStart = null;
         _handle = null;
         _owner = null;
         _ownerState = MusicOwnerState.None;
 
         CancelPreparation(pending, token);
         CancelStartAttempt(pendingStartContext == null ? null : pendingStartContext.Attempt, pendingStartContext == null ? null : pendingStartContext.Token);
-        bool clean = true;
         if (oldHandle != null)
         {
-            MusicCleanupResult cleanup = CleanupOwnedHandle(oldHandle, oldOwner.Registration.BackgroundId, oldSource, generation, false);
-            clean = cleanup.IsClean;
+            CleanupOwnedHandle(oldHandle, oldOwner.Registration.BackgroundId, oldSource, generation, false);
         }
 
         // Drain results already delivered to the inboxes before retrying retained resources.
@@ -339,12 +341,16 @@ internal sealed class MusicCoordinator
             StartInboxItem item = _startInbox.Dequeue();
             CleanupRejectedStart(item.Context, item.Result);
         }
+        if (deferredStart != null)
+        {
+            HandleStartResult(deferredStart.Context, deferredStart.Token, deferredStart.Result);
+        }
 
         // A handle retained after an earlier partial cleanup (including one from this shutdown's
         // current owner) is retried here; loop is bounded because each failure stays in the list.
         AdoptLateCleanup();
         RetryRetainedCleanup();
-        clean = clean && _retainedCleanup.Count == 0;
+        bool clean = _retainedCleanup.Count == 0;
 
         UpdateGateObservation(oldOwner, generation);
         if (oldOwner != null)
@@ -426,6 +432,13 @@ internal sealed class MusicCoordinator
             ReleaseCurrentOwner("superseded-by-newer-owner");
         }
 
+        // Only an unconfirmed channel stop can overlap a new candidate. Silent retained
+        // resources (Sound/pin/asset after channel stop) keep retrying without blocking.
+        if (HasPossiblyAudibleRetainedCleanup())
+        {
+            return;
+        }
+
         long generation = ++_nextGeneration;
         entry.Retired = false;
         _owner = entry;
@@ -477,11 +490,13 @@ internal sealed class MusicCoordinator
         IMusicAssetPreparation pending = _pendingPreparation;
         MusicLoadAttemptToken token = _currentToken;
         PendingStartContext pendingStartContext = _pendingStartContext;
+        StartInboxItem deferredStart = _deferredStart;
         double elapsed = oldHandle == null ? 0.0 : Math.Max(0.0, _clock.NowSeconds - _startedAtSeconds);
 
         _pendingPreparation = null;
         _currentToken = null;
         _pendingStartContext = null;
+        _deferredStart = null;
         _handle = null;
         _owner = null;
         _ownerState = MusicOwnerState.None;
@@ -489,6 +504,10 @@ internal sealed class MusicCoordinator
 
         CancelPreparation(pending, token);
         CancelStartAttempt(pendingStartContext == null ? null : pendingStartContext.Attempt, pendingStartContext == null ? null : pendingStartContext.Token);
+        if (deferredStart != null)
+        {
+            HandleStartResult(deferredStart.Context, deferredStart.Token, deferredStart.Result);
+        }
         if (oldHandle != null)
         {
             MusicCleanupResult cleanup = CleanupOwnedHandle(oldHandle, oldOwner.Registration.BackgroundId, oldOwner.Source, generation, false);
@@ -578,15 +597,62 @@ internal sealed class MusicCoordinator
     {
         while (!_shutdown)
         {
+            StartInboxItem deferred = _deferredStart;
+            if (deferred != null)
+            {
+                if (!IsCurrentStart(deferred.Context))
+                {
+                    // Supersession/shutdown takes ownership back through the normal cleanup
+                    // path; a paused preparation is never allowed to become audible.
+                    _deferredStart = null;
+                    HandleStartResult(deferred.Context, deferred.Token, deferred.Result);
+                    continue;
+                }
+
+                if (!HasPossiblyAudibleRetainedCleanup())
+                {
+                    _deferredStart = null;
+                    HandleStartResult(deferred.Context, deferred.Token, deferred.Result);
+                    continue;
+                }
+            }
+
             StartInboxItem item = null;
             lock (_startInboxGate)
             {
                 if (_startInbox.Count == 0)
                 {
-                    return;
+                    break;
                 }
 
                 item = _startInbox.Dequeue();
+            }
+
+            if (IsCurrentStart(item.Context) && HasPossiblyAudibleRetainedCleanup())
+            {
+                if (_deferredStart == null)
+                {
+                    // Keep draining the inbox while the audible barrier is active so
+                    // stale/cancelled preparations are released immediately. Only the one
+                    // still-current completion waits here for a later Tick.
+                    _deferredStart = item;
+                    continue;
+                }
+
+                // A second completion for the current slot violates the once-only callback
+                // contract; reject it instead of overwriting the waiting ownership.
+                CleanupRejectedStart(item.Context, item.Result);
+                Publish(new MusicObservation
+                {
+                    Kind = "stale_start_discarded",
+                    BackgroundId = item.Token == null ? null : item.Token.BackgroundId,
+                    Generation = item.Token == null ? (long?)null : item.Token.Generation,
+                    Success = item.Result != null && item.Result.IsSuccess,
+                    State = "disposed",
+                    Stage = "start",
+                    Detail = "duplicate prepared native start was never made audible; it was cleaned up while the accepted current completion waited",
+                });
+                continue;
             }
 
             HandleStartResult(item.Context, item.Token, item.Result);
@@ -936,6 +1002,7 @@ internal sealed class MusicCoordinator
             Generation = generation,
             Induced = induced,
             FailureReported = true,
+            CouldStillBeAudible = cleanup.CouldStillBeAudible,
         };
         lock (_lateCleanupGate)
         {
@@ -983,6 +1050,7 @@ internal sealed class MusicCoordinator
                 Generation = generation,
                 Induced = induced,
                 FailureReported = true,
+                CouldStillBeAudible = cleanup.CouldStillBeAudible,
             });
             ReportCleanupFailure(backgroundId, source, generation, cleanup.Error, induced);
         }
@@ -992,6 +1060,7 @@ internal sealed class MusicCoordinator
 
     private void RetryRetainedCleanup()
     {
+        bool hadAudiblyBlockingCleanup = HasPossiblyAudibleRetainedCleanup();
         for (int i = 0; i < _retainedCleanup.Count;)
         {
             RetainedCleanup retained = _retainedCleanup[i];
@@ -999,6 +1068,7 @@ internal sealed class MusicCoordinator
             if (!cleanup.IsClean)
             {
                 // Retry is quiet: the single cleanup failure was already reported at the transition.
+                retained.CouldStillBeAudible = cleanup.CouldStillBeAudible;
                 i++;
                 continue;
             }
@@ -1016,6 +1086,24 @@ internal sealed class MusicCoordinator
                 Detail = "retained handle cleanup succeeded on an idempotent retry; no playback was restarted",
             });
         }
+
+        if (hadAudiblyBlockingCleanup && !HasPossiblyAudibleRetainedCleanup() && !_shutdown && _owner == null)
+        {
+            PromoteNextEligible();
+        }
+    }
+
+    private bool HasPossiblyAudibleRetainedCleanup()
+    {
+        for (int i = 0; i < _retainedCleanup.Count; i++)
+        {
+            if (_retainedCleanup[i].CouldStillBeAudible)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private void HandleLoadFailure(ActiveEntry owner, long generation, string stage, string reason, bool induced, double? workerMilliseconds, double? engineMilliseconds)
@@ -1044,7 +1132,7 @@ internal sealed class MusicCoordinator
 
     private void PromoteNextEligible()
     {
-        if (_shutdown)
+        if (_shutdown || _owner != null || HasPossiblyAudibleRetainedCleanup())
         {
             return;
         }

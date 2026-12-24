@@ -242,6 +242,7 @@ internal sealed class FakeHandle : IMusicPlaybackHandle
     public bool Activated { get; private set; }
     public int StartPlaybackCount { get; private set; }
     public Queue<string> CleanupFailureStages { get; } = new Queue<string>();
+    public string? FailCleanupOnEveryAttemptStage { get; set; }
     public string? LastCleanupError { get; private set; }
     public bool ChannelStopped { get; private set; }
     public bool SoundReleased { get; private set; }
@@ -299,7 +300,7 @@ internal sealed class FakeHandle : IMusicPlaybackHandle
         {
             if (ConsumeFailure("channel"))
             {
-                return FailCleanup("fake partial cleanup: channel stop failed; sound, pin and asset retained");
+                return FailCleanup("fake partial cleanup: channel stop failed; sound, pin and asset retained", true);
             }
 
             ChannelStopped = true;
@@ -310,7 +311,7 @@ internal sealed class FakeHandle : IMusicPlaybackHandle
         {
             if (ConsumeFailure("sound"))
             {
-                return FailCleanup("fake partial cleanup: channel stopped, Sound.release failed; sound handle, pin and asset retained");
+                return FailCleanup("fake partial cleanup: channel stopped, Sound.release failed; sound handle, pin and asset retained", false);
             }
 
             SoundReleased = true;
@@ -321,7 +322,7 @@ internal sealed class FakeHandle : IMusicPlaybackHandle
         {
             if (ConsumeFailure("pin"))
             {
-                return FailCleanup("fake partial cleanup: Sound released, pin free failed; pin and asset retained");
+                return FailCleanup("fake partial cleanup: Sound released, pin free failed; pin and asset retained", false);
             }
 
             PinRetained = false;
@@ -331,7 +332,7 @@ internal sealed class FakeHandle : IMusicPlaybackHandle
         {
             if (ConsumeFailure("asset"))
             {
-                return FailCleanup("fake partial cleanup: native resources released, managed asset disposal failed");
+                return FailCleanup("fake partial cleanup: native resources released, managed asset disposal failed", false);
             }
 
             Disposed = Backend.OwnAssetOnSuccess;
@@ -348,13 +349,18 @@ internal sealed class FakeHandle : IMusicPlaybackHandle
 
     private bool ConsumeFailure(string stage)
     {
+        if (string.Equals(FailCleanupOnEveryAttemptStage, stage, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
         return CleanupFailureStages.Count > 0 && CleanupFailureStages.Peek() == stage && CleanupFailureStages.Dequeue() == stage;
     }
 
-    private MusicCleanupResult FailCleanup(string error)
+    private MusicCleanupResult FailCleanup(string error, bool couldStillBeAudible)
     {
         LastCleanupError = error;
-        return MusicCleanupResult.Failed(error);
+        return MusicCleanupResult.Failed(error, couldStillBeAudible);
     }
 }
 
