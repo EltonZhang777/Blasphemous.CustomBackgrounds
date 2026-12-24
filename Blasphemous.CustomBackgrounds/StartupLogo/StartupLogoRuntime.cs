@@ -314,7 +314,9 @@ internal sealed class StartupLogoRuntime
             return;
         }
 
-        if (nativeLanding == null || !nativeLanding.isActiveAndEnabled || nativeGroup == null || image == null)
+        // A merely disabled Landing remains a valid alpha source through native fade-out. Unity's
+        // overloaded null checks release only after actual destruction or a missing target.
+        if (nativeLanding == null || nativeGroup == null || image == null)
         {
             ReleaseSession(session, false);
             return;

@@ -5,8 +5,9 @@ using UnityEngine.UI;
 namespace Blasphemous.CustomBackgrounds.StartupLogo;
 
 /// <summary>
-/// Passive lifetime observer on the owned custom layer. It reads the actual native CanvasGroup alpha and
-/// native Landing active state; it has no input handling, timer, or dismissal behavior of its own.
+/// Passive lifetime observer on the owned custom layer. It reads the actual native CanvasGroup alpha, even
+/// while the native Landing is merely disabled. The retained native reference is used only to detect
+/// destruction or missing targets. It has no input handling, timer, or dismissal behavior of its own.
 /// </summary>
 internal sealed class StartupLogoSession : MonoBehaviour
 {
