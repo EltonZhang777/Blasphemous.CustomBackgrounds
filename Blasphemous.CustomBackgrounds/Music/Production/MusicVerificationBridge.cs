@@ -24,8 +24,10 @@ internal sealed class MusicVerificationActionResponse
 }
 
 // Verification-only companion seam. The main plugin never installs it. Fixtures are ordinary
-// MainMenuBackground registrations in the companion's own data directory, driven through the same
-// coordinator and FMOD adapter as real registrations.
+// BackgroundRegister entries in the companion's own data directory. Their JSON explicitly selects
+// a Display position through "fixtureType" (main-menu, loading, death, victory, arcade-intro,
+// arcade-loading or arcade-death); omitted preserves legacy main-menu fixtures. Fixture
+// registration never emits real display activity: only observed game lifecycle hooks do that.
 internal static class MusicVerificationBridge
 {
     private const int QueueCapacity = 4096;
@@ -54,6 +56,54 @@ internal static class MusicVerificationBridge
             }
 
             Observations.Enqueue(observation);
+        }
+    }
+
+    // Records the normalized real-display boundary before its coordinator effects. These are
+    // observations of game lifecycle hooks only; no command can call this method.
+    internal static void PublishDisplayBoundary(DisplayActivityDelta delta, string[] activeOrderAfterBoundary)
+    {
+        if (delta == null || delta.IsEmpty)
+        {
+            return;
+        }
+
+        foreach (string id in delta.BecameActive)
+        {
+            Publish(new MusicObservation
+            {
+                Kind = "display_became_active",
+                BackgroundId = id,
+                Source = "display-bridge",
+                Stage = "display",
+                State = "active",
+                Success = true,
+                Reason = delta.Position,
+                DisplayPosition = delta.Position,
+                DisplayGroup = delta.Group,
+                DisplayBecameActive = (string[])delta.BecameActive.Clone(),
+                DisplayNoLongerActive = (string[])delta.NoLongerActive.Clone(),
+                ActiveBackgroundOrder = (string[])activeOrderAfterBoundary.Clone(),
+            });
+        }
+
+        foreach (string id in delta.NoLongerActive)
+        {
+            Publish(new MusicObservation
+            {
+                Kind = "display_no_longer_active",
+                BackgroundId = id,
+                Source = "display-bridge",
+                Stage = "display",
+                State = "inactive",
+                Success = true,
+                Reason = delta.Position,
+                DisplayPosition = delta.Position,
+                DisplayGroup = delta.Group,
+                DisplayBecameActive = (string[])delta.BecameActive.Clone(),
+                DisplayNoLongerActive = (string[])delta.NoLongerActive.Clone(),
+                ActiveBackgroundOrder = (string[])activeOrderAfterBoundary.Clone(),
+            });
         }
     }
 
@@ -133,7 +183,7 @@ internal static class MusicVerificationBridge
             string fileName = Path.GetFileName(path);
             try
             {
-                MainMenuBackground background = new MainMenuBackground(companionFileHandler, fileName);
+                BaseBackground background = CreateCompanionFixture(companionFileHandler, fileName, path);
                 if (BackgroundRegister.Exists(background.info.name))
                 {
                     throw new InvalidOperationException("fixture name '" + background.info.name + "' is already registered by another background.");
@@ -166,6 +216,71 @@ internal static class MusicVerificationBridge
                 });
             }
         }
+    }
+
+    // Companion data explicitly selects a real BackgroundRegister type. Omitted type preserves
+    // the original #36 MainMenuBackground fixtures. A fixture is never a bridge activity signal:
+    // only the actual game lifecycle hooks can report display became/no-longer-active boundaries.
+    private static BaseBackground CreateCompanionFixture(FileHandler fileHandler, string fileName, string fullPath)
+    {
+        JObject json;
+        try
+        {
+            json = JObject.Parse(File.ReadAllText(fullPath));
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException("fixture metadata is not readable JSON: " + ex.Message, ex);
+        }
+
+        string declared = ReadOptionalFixtureString(json, "fixtureType");
+        if (declared == null)
+        {
+            declared = ReadOptionalFixtureString(json, "displayType");
+        }
+
+        string kind = Normalize(declared);
+        if (string.IsNullOrEmpty(kind))
+        {
+            return new MainMenuBackground(fileHandler, fileName);
+        }
+
+        switch (kind.Replace("-", string.Empty).Replace("_", string.Empty).Replace(" ", string.Empty))
+        {
+            case "mainmenu":
+                return new MainMenuBackground(fileHandler, fileName);
+            case "loading":
+                return new LoadingBackground(fileHandler, fileName);
+            case "death":
+                return new DeathBackground(fileHandler, fileName);
+            case "victory":
+                return new VictoryBackground(fileHandler, fileName);
+            case "arcadeintro":
+                return new ArcadeIntroBackground(fileHandler, fileName);
+            case "arcadeloading":
+                return new ArcadeLoadingBackground(fileHandler, fileName);
+            case "arcadedeath":
+                return new ArcadeDeathBackground(fileHandler, fileName);
+            default:
+                throw new InvalidOperationException(
+                    "unsupported companion fixtureType '" + declared + "'; expected main-menu, loading, death, victory, arcade-intro, arcade-loading, or arcade-death.");
+        }
+    }
+
+    private static string ReadOptionalFixtureString(JObject json, string propertyName)
+    {
+        JToken token;
+        if (!json.TryGetValue(propertyName, StringComparison.Ordinal, out token) || token == null || token.Type == JTokenType.Null)
+        {
+            return null;
+        }
+
+        if (token.Type != JTokenType.String)
+        {
+            throw new InvalidOperationException("companion fixture property '" + propertyName + "' must be a string.");
+        }
+
+        return (string)token;
     }
 
     internal static void Uninstall()

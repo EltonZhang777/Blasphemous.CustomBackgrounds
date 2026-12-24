@@ -1,4 +1,5 @@
 ﻿using Blasphemous.CustomBackgrounds.Components.Backgrounds;
+using Blasphemous.CustomBackgrounds.Music.Production;
 using Blasphemous.ModdingAPI;
 using Framework.Managers;
 using Gameplay.UI.Others.Buttons;
@@ -23,30 +24,41 @@ class DeadScreenWidget_OnDeadAction_ShowModDeathBackground_Patch
     {
         // Prefix
         List<DeathBackground> activeBackgrounds = BackgroundRegister.DeathBackgrounds.SelectUnlocked(true).ToList().Where(x => Core.Events.GetFlag(x.info.activeFlag)).ToList();
-        if (activeBackgrounds.Count == 0)
+        string musicInterval = MusicActivityBridge.BeginInterval(MusicActivityBridge.DeathPosition, activeBackgrounds);
+        try
         {
+            if (activeBackgrounds.Count == 0)
+            {
+                // execute vanilla IEnumerator coroutine
+                yield return result;
+                yield break;
+            }
+
+            if (activeBackgrounds.Count > 1)
+            {
+                ModLog.Warn($"More than one DeathBackgrounds are active simultaneously!");
+            }
+            if (activeBackgrounds.Any(x => x.info.disablesVanillaCounterpart == true))
+            {
+                PatchController.SetVanillaCounterpartActive<DeathBackground>(false);
+            }
+            activeBackgrounds.ForEach(x => x.SetActive(true));
+
             // execute vanilla IEnumerator coroutine
             yield return result;
-            yield break;
-        }
 
-        if (activeBackgrounds.Count > 1)
+            // The observed musical interval follows the vanilla screen, not the visual linger below.
+            MusicActivityBridge.EndInterval(musicInterval);
+
+            // Postfix
+            yield return new WaitForSeconds(1.5f);
+            activeBackgrounds.ForEach(x => x.SetActive(false));
+            PatchController.SetVanillaCounterpartActive<DeathBackground>(true);
+        }
+        finally
         {
-            ModLog.Warn($"More than one DeathBackgrounds are active simultaneously!");
+            MusicActivityBridge.EndInterval(musicInterval);
         }
-        if (activeBackgrounds.Any(x => x.info.disablesVanillaCounterpart == true))
-        {
-            PatchController.SetVanillaCounterpartActive<DeathBackground>(false);
-        }
-        activeBackgrounds.ForEach(x => x.SetActive(true));
-
-        // execute vanilla IEnumerator coroutine
-        yield return result;
-
-        // Postfix
-        yield return new WaitForSeconds(1.5f);
-        activeBackgrounds.ForEach(x => x.SetActive(false));
-        PatchController.SetVanillaCounterpartActive<DeathBackground>(true);
     }
 }
 
@@ -63,29 +75,39 @@ class DeadScreenWidget_OnDeadDemake_ShowModDeathBackground_Patch
     {
         // Prefix
         List<ArcadeDeathBackground> activeBackgrounds = BackgroundRegister.ArcadeDeathBackgrounds.SelectUnlocked(true).ToList().Where(x => Core.Events.GetFlag(x.info.activeFlag)).ToList();
-        if (activeBackgrounds.Count == 0)
+        string musicInterval = MusicActivityBridge.BeginInterval(MusicActivityBridge.ArcadeDeathPosition, activeBackgrounds);
+        try
         {
+            if (activeBackgrounds.Count == 0)
+            {
+                // execute vanilla IEnumerator coroutine
+                yield return result;
+                yield break;
+            }
+
+            if (activeBackgrounds.Count > 1)
+            {
+                ModLog.Warn($"More than one DeathBackgrounds are active simultaneously!");
+            }
+            if (activeBackgrounds.Any(x => x.info.disablesVanillaCounterpart == true))
+            {
+                PatchController.SetVanillaCounterpartActive<ArcadeDeathBackground>(false);
+            }
+            activeBackgrounds.ForEach(x => x.SetActive(true));
+
             // execute vanilla IEnumerator coroutine
             yield return result;
-            yield break;
-        }
 
-        if (activeBackgrounds.Count > 1)
+            MusicActivityBridge.EndInterval(musicInterval);
+
+            // Postfix
+            yield return new WaitForSeconds(1.5f);
+            activeBackgrounds.ForEach(x => x.SetActive(false));
+            PatchController.SetVanillaCounterpartActive<ArcadeDeathBackground>(true);
+        }
+        finally
         {
-            ModLog.Warn($"More than one DeathBackgrounds are active simultaneously!");
+            MusicActivityBridge.EndInterval(musicInterval);
         }
-        if (activeBackgrounds.Any(x => x.info.disablesVanillaCounterpart == true))
-        {
-            PatchController.SetVanillaCounterpartActive<ArcadeDeathBackground>(false);
-        }
-        activeBackgrounds.ForEach(x => x.SetActive(true));
-
-        // execute vanilla IEnumerator coroutine
-        yield return result;
-
-        // Postfix
-        yield return new WaitForSeconds(1.5f);
-        activeBackgrounds.ForEach(x => x.SetActive(false));
-        PatchController.SetVanillaCounterpartActive<ArcadeDeathBackground>(true);
     }
 }

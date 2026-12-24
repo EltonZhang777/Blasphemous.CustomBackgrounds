@@ -44,7 +44,8 @@ internal sealed class GameMusicRuntime : IDisposable
     private readonly Dictionary<string, MusicDeclarationRegistration> _registrations =
         new Dictionary<string, MusicDeclarationRegistration>(StringComparer.Ordinal);
     private readonly List<string> _controlled = new List<string>();
-    private string _displayedId;
+    private readonly DisplayActivityLedger _displayLedger = new DisplayActivityLedger();
+    private long _nextDisplayInterval;
     private bool _disposed;
 
     internal GameMusicRuntime()
@@ -91,40 +92,99 @@ internal sealed class GameMusicRuntime : IDisposable
         _coordinator.Tick();
     }
 
-    // Called only from the observed main-menu state/selection bridge. Selection alone is not display activity.
-    internal void SetDisplayed(string backgroundId)
+    internal int DisplayGroupCount => _displayLedger.ActiveGroupCount;
+
+    // Called only by the production display bridge after observing a real game lifecycle boundary.
+    // The ledger is pure bookkeeping; the coordinator remains the sole owner/playback authority.
+    internal void ApplyDisplayedGroup(string group, string position, IEnumerable<string> backgroundIds)
     {
         if (_disposed)
         {
             return;
         }
 
-        if (string.Equals(_displayedId, backgroundId, StringComparison.Ordinal))
+        DispatchDisplayDelta(_displayLedger.ApplyGroup(group, position, FilterRegistered(backgroundIds)));
+    }
+
+    internal string OpenDisplayedInterval(string position, IEnumerable<string> backgroundIds)
+    {
+        if (_disposed)
+        {
+            return null;
+        }
+
+        _nextDisplayInterval++;
+        string group = position + "#" + _nextDisplayInterval.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        DispatchDisplayDelta(_displayLedger.OpenExclusive(group, position, FilterRegistered(backgroundIds)));
+        return group;
+    }
+
+    internal void CloseDisplayedInterval(string group)
+    {
+        if (_disposed || string.IsNullOrEmpty(group))
         {
             return;
         }
 
-        if (backgroundId != null && _registrations.ContainsKey(backgroundId))
+        DispatchDisplayDelta(_displayLedger.CloseGroup(group));
+    }
+
+    internal void RemoveDisplayedPosition(string position)
+    {
+        if (_disposed || string.IsNullOrEmpty(position))
         {
-            // A real display owner always supersedes synthetic verification fixtures.
-            StopAllControlledCore("controlled-stopped-before-real-display");
-            string previous = _displayedId;
-            _displayedId = backgroundId;
-            if (previous != null)
+            return;
+        }
+
+        DispatchDisplayDelta(_displayLedger.RemovePosition(position));
+    }
+
+    internal void ClearDisplayedActivities()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        DispatchDisplayDelta(_displayLedger.Reset());
+    }
+
+    private List<string> FilterRegistered(IEnumerable<string> backgroundIds)
+    {
+        List<string> registered = new List<string>();
+        if (backgroundIds == null)
+        {
+            return registered;
+        }
+
+        HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string id in backgroundIds)
+        {
+            if (!string.IsNullOrEmpty(id) && _registrations.ContainsKey(id) && seen.Add(id))
             {
-                _coordinator.SetActive(previous, false, "display-bridge");
+                registered.Add(id);
             }
+        }
 
-            _coordinator.SetActive(backgroundId, true, "display-bridge");
+        return registered;
+    }
+
+    private void DispatchDisplayDelta(DisplayActivityDelta delta)
+    {
+        if (delta == null || delta.IsEmpty)
+        {
             return;
         }
 
-        string leaving = _displayedId;
-        _displayedId = null;
-        if (leaving != null)
-        {
-            _coordinator.SetActive(leaving, false, "display-bridge");
-        }
+        MusicVerificationBridge.PublishDisplayBoundary(delta, _displayLedger.ActiveOrder);
+
+        // A real display owner always supersedes controlled verification fixtures. Additions are
+        // delivered first; only actual removals can rely on coordinator promotion.
+        DisplayActivityDispatch.Apply(
+            delta,
+            () => StopAllControlledCore("controlled-stopped-before-real-display"),
+            id => _coordinator.SetActive(id, true, "display-bridge"),
+            id => _coordinator.SetActive(id, false, "display-bridge"));
     }
 
     internal bool TryControlledStart(string backgroundId, out string error)
@@ -150,7 +210,7 @@ internal sealed class GameMusicRuntime : IDisposable
             return false;
         }
 
-        if (_displayedId != null)
+        if (_displayLedger.ActiveGroupCount > 0)
         {
             error = "real display activity currently owns the music slot; controlled fixtures cannot replace it.";
             return false;
@@ -207,7 +267,7 @@ internal sealed class GameMusicRuntime : IDisposable
             return false;
         }
 
-        if (_displayedId != null)
+        if (_displayLedger.ActiveGroupCount > 0)
         {
             error = "real display activity currently owns the music slot; controlled fixtures cannot replace it.";
             return false;
@@ -261,7 +321,7 @@ internal sealed class GameMusicRuntime : IDisposable
 
         _disposed = true;
         _controlled.Clear();
-        _displayedId = null;
+        _displayLedger.Reset();
         _coordinator.Shutdown();
     }
 

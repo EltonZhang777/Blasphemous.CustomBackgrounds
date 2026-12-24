@@ -1,4 +1,5 @@
 ﻿using Blasphemous.CustomBackgrounds.Components.Backgrounds;
+using Blasphemous.CustomBackgrounds.Music.Production;
 using Blasphemous.ModdingAPI;
 using Framework.Managers;
 using Gameplay.UI;
@@ -40,6 +41,7 @@ class IntroDemakeWidget_Open_ShowModArcadeIntroBackground_Patch
 
     public static void Postfix()
     {
+        MusicActivityBridge.OnArcadeIntroOpened();
         GameObject blackBackground = GameObject.Find("Game UI/Content/UI_INTRODEMAKE/black-bg");
         blackBackground.SetActive(true);
         blackBackground.GetComponent<Image>().enabled = true;
@@ -82,6 +84,7 @@ class IntroDemakeWidget_Close_HideArcadeIntroBackground_Patch
 {
     public static void Postfix()
     {
+        MusicActivityBridge.OnArcadeIntroClosed();
         PatchController.SetVanillaCounterpartActive<ArcadeIntroBackground>(true);
     }
 }

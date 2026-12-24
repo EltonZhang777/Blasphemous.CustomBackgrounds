@@ -118,7 +118,7 @@ public class CustomBackgrounds : BlasMod, ISlotPersistentMod<SlotSaveData>
         }
 
         SaveGlobalSave();
-        MusicActivityBridge.SyncExistingMainMenu();
+        MusicActivityBridge.SyncExistingDisplays();
 #if DEBUG
         StringBuilder sb = new();
         sb.AppendLine($"All backgrounds in register:");
@@ -140,7 +140,7 @@ public class CustomBackgrounds : BlasMod, ISlotPersistentMod<SlotSaveData>
             globalSaveData.currentModMainMenuBg = IsDisplayingModMainMenuBg
                 ? UnlockedMainMenuBackgrounds[ModMainMenuBgIndex].info.name
                 : "";
-            Music.SetDisplayed(null);
+            MusicActivityBridge.OnGameSceneLoaded();
 #if DEBUG
             // set flags of debug backgrounds to true
             Core.Events.SetFlag("custom_backgrounds_mod_debug", true);

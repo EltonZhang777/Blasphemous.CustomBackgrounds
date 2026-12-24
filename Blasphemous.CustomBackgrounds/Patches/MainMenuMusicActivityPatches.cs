@@ -1,4 +1,5 @@
 using Blasphemous.CustomBackgrounds.Music.Production;
+using Gameplay.UI;
 using Gameplay.UI.Others.MenuLogic;
 using HarmonyLib;
 
@@ -11,6 +12,17 @@ internal static class NewMainMenu_SetState_MusicDisplaySync_Patch
     private static void Postfix(NewMainMenu __instance)
     {
         MusicActivityBridge.ObserveMenuState(__instance);
+    }
+}
+
+[HarmonyPatch(typeof(UIController), "HideMainMenu")]
+internal static class UIController_HideMainMenu_MusicDisplayEnd_Patch
+{
+    [HarmonyPostfix]
+    private static void Postfix()
+    {
+        // HideMainMenu deactivates the widget without calling NewMainMenu.SetState(OFF).
+        MusicActivityBridge.OnMainMenuHidden();
     }
 }
 

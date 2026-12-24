@@ -115,6 +115,13 @@ internal sealed class MusicObservation
     public string Route { get; set; }
     public string State { get; set; }
     public string Detail { get; set; }
+    // Observation-only evidence emitted by the production display bridge at real game boundaries.
+    // ActiveBackgroundOrder is oldest-to-newest after the whole normalized delta was applied.
+    public string DisplayPosition { get; set; }
+    public string DisplayGroup { get; set; }
+    public string[] DisplayBecameActive { get; set; }
+    public string[] DisplayNoLongerActive { get; set; }
+    public string[] ActiveBackgroundOrder { get; set; }
 }
 
 internal interface IMusicObserver
