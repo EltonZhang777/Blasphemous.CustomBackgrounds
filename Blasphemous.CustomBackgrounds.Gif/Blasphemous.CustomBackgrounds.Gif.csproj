@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net35</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>Blasphemous.CustomBackgrounds.Gif</AssemblyName>
+    <RootNamespace>Blasphemous.CustomBackgrounds.Gif</RootNamespace>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <IsPackable>false</IsPackable>
+    <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
+    <!-- No PackageReference, ProjectReference, COM, unsafe code or platform interop belongs here. -->
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The distribution notice travels beside the built assembly and is also inspectable in the binary. -->
+    <None Include="THIRD-PARTY-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" />
+    <EmbeddedResource Include="THIRD-PARTY-NOTICES.txt" LogicalName="Blasphemous.CustomBackgrounds.Gif.THIRD-PARTY-NOTICES.txt" />
+  </ItemGroup>
+
+</Project>

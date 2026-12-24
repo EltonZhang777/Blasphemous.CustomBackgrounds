@@ -6,8 +6,29 @@
     <ModPackageDirectory>$(ModPackageRoot)\$(TargetName)\</ModPackageDirectory>
     <ModPackageArchive>$(ModPackageRoot)\$(TargetName).zip</ModPackageArchive>
     <ModRuntimeResourcesRoot>$(MSBuildProjectDirectory)\..\resources\</ModRuntimeResourcesRoot>
+    <!-- Consume the decoder's own build output referenced by this project; never a copied cache artifact. -->
+    <ModGifDecoderOutputRoot>$(MSBuildProjectDirectory)\..\Blasphemous.CustomBackgrounds.Gif\bin\$(Configuration)\</ModGifDecoderOutputRoot>
+    <ModGifDecoderAssembly>$(ModGifDecoderOutputRoot)Blasphemous.CustomBackgrounds.Gif.dll</ModGifDecoderAssembly>
+    <ModGifDecoderNotice>$(ModGifDecoderOutputRoot)THIRD-PARTY-NOTICES.txt</ModGifDecoderNotice>
     <DeployToGame Condition="'$(DeployToGame)' == ''">false</DeployToGame>
   </PropertyGroup>
+
+  <!--
+    The ordinary library NuGet package contains the runtime dependency that CustomBackgrounds.dll
+    references. Pack only the decoder's own build output; its XML/PDB, tests and the game-package
+    notice layout are deliberately not part of this package. The top-level notice is the complete
+    third-party licence text carried by the decoder output and embedded in the decoder assembly.
+  -->
+  <ItemGroup>
+    <None Include="$(ModGifDecoderAssembly)"
+          Pack="true"
+          PackagePath="lib/net35/Blasphemous.CustomBackgrounds.Gif.dll"
+          Visible="false" />
+    <None Include="$(ModGifDecoderNotice)"
+          Pack="true"
+          PackagePath="THIRD-PARTY-NOTICES.txt"
+          Visible="false" />
+  </ItemGroup>
 
   <!-- Build both distributable formats from a fresh, private staging directory. -->
   <Target Name="_StageModPackage">
@@ -17,6 +38,9 @@
 
     <ItemGroup>
       <_ModPackagePlugin Include="$(TargetPath)" />
+      <!-- Loaded by ModdingAPI from the package-root data directory at its actual assembly name. -->
+      <_ModGifDecoderBinary Include="$(ModGifDecoderAssembly)" />
+      <_ModGifDecoderLicense Include="$(ModGifDecoderNotice)" />
       <!-- Explicit manifest of the checked-in runtime resources; untracked or generated files never enter the package. -->
       <_ModRuntimeResource Include="data\Custom Backgrounds\git_gud.png" />
       <_ModRuntimeResource Include="data\Custom Backgrounds\test_animation.png" />
@@ -38,7 +62,15 @@
     </ItemGroup>
 
     <RemoveDir Directories="$(ModPackageStagingDirectory)" />
+    <Error
+      Condition="!Exists('$(ModGifDecoderAssembly)')"
+      Text="The GIF decoder was expected at its own project output '$(ModGifDecoderAssembly)', but that file does not exist. No package was published." />
+    <Error
+      Condition="!Exists('$(ModGifDecoderNotice)')"
+      Text="The GIF decoder third-party notice was expected at its own project output '$(ModGifDecoderNotice)', but that file does not exist. No package was published." />
     <Copy SourceFiles="@(_ModPackagePlugin)" DestinationFolder="$(ModPackageStagingDirectory)plugins" />
+    <Copy SourceFiles="@(_ModGifDecoderBinary)" DestinationFiles="$(ModPackageStagingDirectory)data\Blasphemous.CustomBackgrounds.Gif.dll" />
+    <Copy SourceFiles="@(_ModGifDecoderLicense)" DestinationFiles="$(ModPackageStagingDirectory)data\Blasphemous.CustomBackgrounds.Gif.THIRD-PARTY-NOTICES.txt" />
     <Copy
       SourceFiles="@(_ModRuntimeResource->'$(ModRuntimeResourcesRoot)%(Identity)')"
       DestinationFiles="@(_ModRuntimeResource->'$(ModPackageStagingDirectory)%(Identity)')" />

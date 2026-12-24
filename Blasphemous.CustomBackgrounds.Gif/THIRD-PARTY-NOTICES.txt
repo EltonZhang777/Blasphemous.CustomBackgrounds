@@ -1,0 +1,39 @@
+Blasphemous.CustomBackgrounds.Gif contains an extensively modified, pure-managed
+GIF parser and single-frame LZW decoder adapted from WestHillApps/UniGif.
+
+Upstream source: https://github.com/WestHillApps/UniGif
+Upstream revision: 95a7610cd667fa9f36de204f8dc46c07f4de2e6c
+Upstream files consulted: Assets/UniGif/UniGifDecoder.cs,
+Assets/UniGif/UniGifFormatter.cs, Assets/UniGif/UniGif.cs, and LICENSE.
+
+Modification statement: this is not the unmodified UniGif library. The upstream
+decoder/parser design (GIF blocks, colour tables, LZW tables and frame composition)
+was adapted into the namespace Blasphemous.CustomBackgrounds.Gif. Unity Texture2D,
+coroutine, callback and logging ownership were removed. The adapter is strict:
+it replaces permissive padding, clipping and ignored errors with validated bounds,
+budgets checked before allocation, explicit failure records and a read-only result
+contract with defensively copied pixels. Multi-frame animation and timing policy are
+intentionally outside this tracer. The original MIT licence follows in full and applies
+to the adapted work.
+
+MIT License
+
+Copyright (c) 2015 WestHillApps (Hironari Nishioka)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

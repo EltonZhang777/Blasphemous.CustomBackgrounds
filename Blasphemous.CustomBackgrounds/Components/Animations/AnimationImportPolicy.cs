@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Text;
@@ -47,7 +47,10 @@ public enum AnimationImportFailureKind
     InvalidOrUnsupportedGif,
 
     /// <summary>
-    /// A non-GIF source could not be decoded as a raster or its verified dimensions were unusable.
+    /// A non-GIF raster or a structurally valid GIF frame could not be decoded/composed into usable pixels.
+    /// For GIF input this includes rejected LZW code streams and output errors (the decoder's
+    /// <see cref="Blasphemous.CustomBackgrounds.Gif.GifDecodeFailureKind.DecodeOrCompositionFailed"/> category), such as an out-of-range code or an
+    /// incorrect pixel count, rather than malformed GIF container framing.
     /// </summary>
     ImageDecodeFailed,
 
@@ -79,7 +82,27 @@ public enum AnimationImportFailureKind
     /// <summary>
     /// The background configuration JSON could not be read completely enough to construct any background.
     /// </summary>
-    InvalidBackgroundConfiguration
+    InvalidBackgroundConfiguration,
+
+    /// <summary>
+    /// A GIF has a valid signature but its container structure is malformed: block or extension framing,
+    /// descriptors, colour table lengths, the declared minimum-code-size field, image-data sub-block
+    /// lengths, or excess data or nonzero padding bits after the end-of-information code. Once container
+    /// framing is accepted, failures to expand the compressed codes into pixels - such as an
+    /// invalid/undefined code, a truncated code stream or the wrong pixel count - are reported as
+    /// <see cref="ImageDecodeFailed"/>.
+    /// </summary>
+    InvalidGifStructure,
+
+    /// <summary>
+    /// A GIF requires more canvas, frames, encoded bytes or decoded memory than the explicit caller budget allows.
+    /// </summary>
+    GifBudgetExceeded,
+
+    /// <summary>
+    /// A GIF is well formed but uses a feature not implemented by this decoder path.
+    /// </summary>
+    UnsupportedGifFeature
 }
 
 /// <summary>

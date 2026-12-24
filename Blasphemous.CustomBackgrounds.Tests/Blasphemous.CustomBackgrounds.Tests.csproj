@@ -22,6 +22,13 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Blasphemous.CustomBackgrounds\Blasphemous.CustomBackgrounds.csproj" />
+    <ProjectReference Include="..\Blasphemous.CustomBackgrounds.Gif\Blasphemous.CustomBackgrounds.Gif.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Framework assemblies used only to inspect the produced package in packaging tests. -->
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
   </ItemGroup>
 
 </Project>
