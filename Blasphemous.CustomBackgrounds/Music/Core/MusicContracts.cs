@@ -361,21 +361,55 @@ internal struct MusicPlaybackObservation
     public double PositionSeconds;
     public string Reason;
     public bool Induced;
+    public MusicEngineLevelObservation Level;
 
-    public static MusicPlaybackObservation Playing(double positionSeconds)
+    public static MusicPlaybackObservation Playing(double positionSeconds, MusicEngineLevelObservation level = null)
     {
-        return new MusicPlaybackObservation { Kind = MusicPlaybackObservationKind.Playing, PositionSeconds = positionSeconds };
+        return new MusicPlaybackObservation { Kind = MusicPlaybackObservationKind.Playing, PositionSeconds = positionSeconds, Level = level };
     }
 
-    public static MusicPlaybackObservation Stopped(double positionSeconds, bool induced = false)
+    public static MusicPlaybackObservation Stopped(double positionSeconds, bool induced = false, MusicEngineLevelObservation level = null)
     {
-        return new MusicPlaybackObservation { Kind = MusicPlaybackObservationKind.Stopped, PositionSeconds = positionSeconds, Induced = induced };
+        return new MusicPlaybackObservation { Kind = MusicPlaybackObservationKind.Stopped, PositionSeconds = positionSeconds, Induced = induced, Level = level };
     }
 
     public static MusicPlaybackObservation Error(string reason, bool induced = false)
     {
         return new MusicPlaybackObservation { Kind = MusicPlaybackObservationKind.Error, Reason = reason, Induced = induced };
     }
+}
+
+// Read-only engine-reported values sampled while observing a live custom channel. This is
+// diagnostic telemetry only: ownership, health, completion and suppression never read it, and a
+// test double's values are not mixing evidence.
+internal sealed class MusicEngineLevelObservation
+{
+    public float? ChannelVolume { get; set; }
+    public bool? ChannelMute { get; set; }
+    public float? ChannelAudibility { get; set; }
+    public string Error { get; set; }
+}
+
+// Raw read-only getter results for the configured music path and low-level master group. These
+// are structured diagnostics for later real-game experiments, not proof of audible inheritance.
+internal sealed class MusicEngineMixObservation
+{
+    public bool? RuntimeInitialized { get; set; }
+    public bool? BusHandlePresent { get; set; }
+    public string BusPath { get; set; }
+    public float? BusVolume { get; set; }
+    public float? BusFinalVolume { get; set; }
+    public bool? BusMute { get; set; }
+    public bool? BusPaused { get; set; }
+    public bool? BusChannelGroupPresent { get; set; }
+    public float? BusChannelGroupVolume { get; set; }
+    public bool? BusChannelGroupMute { get; set; }
+    public bool? BusChannelGroupPaused { get; set; }
+    public float? BusChannelGroupAudibility { get; set; }
+    public bool? MasterGroupPresent { get; set; }
+    public float? MasterGroupVolume { get; set; }
+    public bool? MasterGroupMute { get; set; }
+    public string Error { get; set; }
 }
 
 // Pure native-poll interpretation. Missing position evidence is an error, never a synthetic

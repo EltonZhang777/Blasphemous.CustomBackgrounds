@@ -2079,6 +2079,235 @@ public class MusicCoordinatorTests
         Assert.DoesNotContain(h.Observer.Observations, o => o.Kind == "cleanup_retry_succeeded");
         Assert.DoesNotContain(h.Observer.Observations, o => o.Kind == "playback_started");
     }
+
+    [Fact]
+    public void Loop_EngineOwnedTemporaryLevelAndPauseFocus_AreDiagnosticsOnly_NoRestartStopReloadOrControl()
+    {
+        CoordinatorHarness h = NewHarness();
+        MusicDeclarationRegistration a = h.Register("m", "a", "a.mp3", MusicPlayback.Loop);
+        FakeHandle handle = h.ActivateAndStart(a.BackgroundId, 5.0);
+        h.Clock.Advance(1.0);
+        handle.PositionSeconds = 1.0;
+        h.Coordinator.Tick();
+
+        MusicCoordinatorSnapshot playing = h.Coordinator.GetSnapshot();
+        Assert.Equal("playing", playing.State);
+        Assert.Equal(a.BackgroundId, playing.BackgroundId);
+        Assert.Equal(1, playing.Generation);
+        Assert.NotNull(playing.EngineLevel);
+        Assert.Equal(1.0f, playing.EngineLevel.ChannelVolume.GetValueOrDefault());
+        Assert.False(playing.EngineLevel.ChannelMute.GetValueOrDefault(true));
+        Assert.Equal(1.0f, playing.EngineLevel.ChannelAudibility.GetValueOrDefault());
+        Assert.Null(playing.EngineLevel.Error);
+        Assert.Equal(0, handle.EngineOwnedLevelChangeCount);
+        Assert.Equal(2, handle.ObserveCount);
+
+        // Test-double engine state only: the coordinator is never told to set a level. The fake's
+        // reported audibility drops while its channel volume stays untouched, like engine-owned
+        // temporary processing. This proves policy leaves level handling outside the coordinator;
+        // it is not evidence of real FMOD mixing or audibility.
+        handle.SetEngineOwnedTemporaryLevel(0.25f, false);
+        h.Clock.Advance(0.5);
+        handle.PositionSeconds = 1.5;
+        h.Coordinator.NotifyPause(true);
+        h.Coordinator.NotifyFocus(false);
+        h.Coordinator.Tick();
+        MusicCoordinatorSnapshot ducked = h.Coordinator.GetSnapshot();
+        Assert.Equal("playing", ducked.State);
+        Assert.Equal(a.BackgroundId, ducked.BackgroundId);
+        Assert.Equal(playing.Generation, ducked.Generation);
+        Assert.Equal(playing.Source, ducked.Source);
+        Assert.Equal(playing.Playback, ducked.Playback);
+        Assert.Equal(playing.DurationSeconds, ducked.DurationSeconds);
+        Assert.Equal(1.5, ducked.PositionSeconds);
+        Assert.Equal(1.5, ducked.ElapsedSeconds.GetValueOrDefault());
+        Assert.Equal(1.0f, ducked.EngineLevel.ChannelVolume.GetValueOrDefault());
+        Assert.False(ducked.EngineLevel.ChannelMute.GetValueOrDefault(true));
+        Assert.Equal(0.25f, ducked.EngineLevel.ChannelAudibility.GetValueOrDefault());
+        Assert.Null(ducked.EngineLevel.Error);
+        Assert.Same(handle, Assert.Single(h.Backend.Handles));
+        Assert.Single(h.Backend.Starts);
+        Assert.Single(h.Loader.Loads);
+        Assert.Equal(1, handle.StartPlaybackCount);
+        Assert.Equal(0, handle.StopCount);
+        Assert.True(handle.Playing);
+        Assert.False(handle.Released);
+        Assert.Equal(3, handle.ObserveCount);
+        Assert.Empty(h.Log.Diagnostics);
+        Assert.Single(h.Observer.Observations, o => o.Kind == "playback_started");
+        Assert.DoesNotContain(h.Observer.Observations, o => o.Kind == "playback_stopped" || o.Kind == "playback_failed" || o.Kind == "load_failed" || o.Kind == "natural_completed");
+
+        handle.SetEngineOwnedTemporaryLevel(0.0f, true);
+        h.Clock.Advance(0.5);
+        handle.PositionSeconds = 2.0;
+        h.Coordinator.NotifyFocus(true);
+        h.Coordinator.NotifyPause(false);
+        h.Coordinator.NotifyPause(true);
+        h.Coordinator.Tick();
+        MusicCoordinatorSnapshot muted = h.Coordinator.GetSnapshot();
+        Assert.Equal("playing", muted.State);
+        Assert.Equal(a.BackgroundId, muted.BackgroundId);
+        Assert.Equal(playing.Generation, muted.Generation);
+        Assert.Equal(2.0, muted.PositionSeconds);
+        Assert.Equal(1.0f, muted.EngineLevel.ChannelVolume.GetValueOrDefault());
+        Assert.True(muted.EngineLevel.ChannelMute.GetValueOrDefault());
+        Assert.Equal(0.0f, muted.EngineLevel.ChannelAudibility.GetValueOrDefault());
+        Assert.Equal(1, handle.StartPlaybackCount);
+        Assert.Equal(0, handle.StopCount);
+        Assert.True(handle.Playing);
+        Assert.Single(h.Backend.Starts);
+        Assert.Single(h.Loader.Loads);
+        Assert.Equal(4, handle.ObserveCount);
+        Assert.Empty(h.Log.Diagnostics);
+
+        handle.RestoreEngineOwnedNormalLevel();
+        h.Clock.Advance(0.5);
+        handle.PositionSeconds = 2.5;
+        h.Coordinator.Tick();
+        MusicCoordinatorSnapshot restored = h.Coordinator.GetSnapshot();
+        Assert.Equal("playing", restored.State);
+        Assert.Equal(a.BackgroundId, restored.BackgroundId);
+        Assert.Equal(playing.Generation, restored.Generation);
+        Assert.Equal(2.5, restored.PositionSeconds);
+        Assert.Equal(1.0f, restored.EngineLevel.ChannelVolume.GetValueOrDefault());
+        Assert.False(restored.EngineLevel.ChannelMute.GetValueOrDefault(true));
+        Assert.Equal(1.0f, restored.EngineLevel.ChannelAudibility.GetValueOrDefault());
+        Assert.Equal(1, handle.StartPlaybackCount);
+        Assert.Equal(0, handle.StopCount);
+        Assert.Single(h.Backend.Starts);
+        Assert.Single(h.Loader.Loads);
+        Assert.Equal(5, handle.ObserveCount);
+        Assert.Equal(3, handle.EngineOwnedLevelChangeCount);
+        Assert.Empty(h.Log.Diagnostics);
+
+        h.Coordinator.SetActive(a.BackgroundId, false);
+        Assert.Equal(1, handle.StopCount);
+        Assert.True(handle.Released);
+        Assert.Equal("none", h.Coordinator.GetSnapshot().State);
+        Assert.Null(h.Coordinator.GetSnapshot().EngineLevel);
+    }
+
+    [Fact]
+    public void Once_EngineOwnedDuckMuteAndNaturalCompletion_NeverFailHealthOrRestart_ThenLeavePromotesOlderFromZero()
+    {
+        CoordinatorHarness h = NewHarness();
+        MusicDeclarationRegistration older = h.Register("m", "older", "older.mp3", MusicPlayback.Loop);
+        MusicDeclarationRegistration once = h.Register("m", "once", "once.wav", MusicPlayback.Once);
+        h.Coordinator.SetActive(older.BackgroundId, true);
+        FakeLoad olderLoad = h.Loader.Last;
+        h.Coordinator.SetActive(once.BackgroundId, true);
+        Assert.Equal(1, olderLoad.Preparation.CancelCount);
+        h.Loader.Last.CompleteSuccess(5.0);
+        h.Coordinator.Tick();
+        FakeHandle handle = Assert.Single(h.Backend.Handles);
+        Assert.Equal(once.BackgroundId, handle.Request.BackgroundId);
+        MusicCoordinatorSnapshot started = h.Coordinator.GetSnapshot();
+        long generation = started.Generation;
+        Assert.Equal("playing", started.State);
+        Assert.Equal(2, h.Loader.Loads.Count);
+
+        h.Clock.Advance(1.0);
+        handle.PositionSeconds = 1.0;
+        h.Coordinator.Tick();
+        handle.SetEngineOwnedTemporaryLevel(0.2f, false);
+        h.Clock.Advance(1.0);
+        handle.PositionSeconds = 2.0;
+        h.Coordinator.Tick();
+        MusicCoordinatorSnapshot ducked = h.Coordinator.GetSnapshot();
+        Assert.Equal("playing", ducked.State);
+        Assert.Equal(once.BackgroundId, ducked.BackgroundId);
+        Assert.Equal(generation, ducked.Generation);
+        Assert.Equal("Once", ducked.Playback);
+        Assert.Equal(2.0, ducked.PositionSeconds);
+        Assert.Equal(1.0f, ducked.EngineLevel.ChannelVolume.GetValueOrDefault());
+        Assert.False(ducked.EngineLevel.ChannelMute.GetValueOrDefault(true));
+        Assert.Equal(0.2f, ducked.EngineLevel.ChannelAudibility.GetValueOrDefault());
+        Assert.Equal(1, handle.StartPlaybackCount);
+        Assert.Equal(0, handle.StopCount);
+        Assert.True(handle.Playing);
+        Assert.Single(h.Backend.Starts);
+        Assert.Empty(h.Log.Diagnostics);
+        Assert.DoesNotContain(h.Observer.Observations, o => o.Kind == "natural_completed" || o.Kind == "playback_failed" || o.Kind == "playback_stopped");
+        int observationsBeforeCompletion = h.Observer.Observations.Count;
+
+        // Engine-owned mute remains reported while the real (fake-modeled) one-shot runs to its
+        // natural end. The natural completion rule must still classify it as completed, retain
+        // the designated owner and never promote the older candidate or reload anything.
+        handle.SetEngineOwnedTemporaryLevel(0.0f, true);
+        h.Clock.Advance(1.0);
+        handle.PositionSeconds = 3.0;
+        h.Coordinator.Tick();
+        MusicCoordinatorSnapshot muted = h.Coordinator.GetSnapshot();
+        Assert.Equal("playing", muted.State);
+        Assert.Equal(generation, muted.Generation);
+        Assert.Equal(3.0, muted.PositionSeconds);
+        Assert.Equal(1.0f, muted.EngineLevel.ChannelVolume.GetValueOrDefault());
+        Assert.True(muted.EngineLevel.ChannelMute.GetValueOrDefault());
+        Assert.Equal(0.0f, muted.EngineLevel.ChannelAudibility.GetValueOrDefault());
+        Assert.Equal(1, handle.StartPlaybackCount);
+        Assert.Equal(0, handle.StopCount);
+        Assert.True(handle.Playing);
+
+        h.Clock.Advance(2.0);
+        handle.Playing = false;
+        handle.PositionSeconds = 5.0;
+        h.Coordinator.Tick();
+        MusicCoordinatorSnapshot completed = h.Coordinator.GetSnapshot();
+        Assert.Equal("completed", completed.State);
+        Assert.Equal(once.BackgroundId, completed.BackgroundId);
+        Assert.Equal(generation, completed.Generation);
+        Assert.Equal("Once", completed.Playback);
+        Assert.Equal(5.0, completed.PositionSeconds);
+        Assert.NotNull(completed.EngineLevel);
+        Assert.True(completed.EngineLevel.ChannelMute.GetValueOrDefault());
+        Assert.Equal(0.0f, completed.EngineLevel.ChannelAudibility.GetValueOrDefault());
+        Assert.Equal(1, handle.StartPlaybackCount);
+        Assert.Equal(1, handle.StopCount);
+        Assert.True(handle.Released);
+        Assert.Single(h.Backend.Starts);
+        Assert.Equal(2, h.Loader.Loads.Count);
+        Assert.Empty(h.Log.Diagnostics);
+        Assert.Single(h.Observer.Observations, o => o.Kind == "natural_completed" && o.BackgroundId == once.BackgroundId && o.Generation == generation);
+        Assert.Equal(observationsBeforeCompletion + 1, h.Observer.Observations.Count);
+        Assert.DoesNotContain(h.Observer.Observations.Skip(observationsBeforeCompletion), o => o.Kind == "playback_failed" || o.Kind == "load_failed" || o.Kind == "owner_designated" || o.Kind == "playback_started");
+
+        h.Coordinator.Tick();
+        h.Coordinator.Tick();
+        MusicCoordinatorSnapshot resident = h.Coordinator.GetSnapshot();
+        Assert.Equal("completed", resident.State);
+        Assert.Equal(once.BackgroundId, resident.BackgroundId);
+        Assert.Equal(generation, resident.Generation);
+        Assert.Single(h.Backend.Starts);
+        Assert.Equal(2, h.Loader.Loads.Count);
+        Assert.Equal(1, handle.StopCount);
+        Assert.Equal(5, handle.ObserveCount);
+        Assert.Empty(h.Log.Diagnostics);
+
+        handle.RestoreEngineOwnedNormalLevel();
+        h.Coordinator.Tick();
+        Assert.Equal("completed", h.Coordinator.GetSnapshot().State);
+        Assert.Equal(5, handle.ObserveCount);
+        Assert.Single(h.Backend.Starts);
+
+        h.Coordinator.SetActive(once.BackgroundId, false);
+        MusicCoordinatorSnapshot promotedLoading = h.Coordinator.GetSnapshot();
+        Assert.Equal("loading", promotedLoading.State);
+        Assert.Equal(older.BackgroundId, promotedLoading.BackgroundId);
+        Assert.Equal(3, h.Loader.Loads.Count);
+        h.Loader.Last.CompleteSuccess(4.0);
+        h.Coordinator.Tick();
+        Assert.Equal(2, h.Backend.Handles.Count);
+        FakeHandle promoted = h.Backend.Handles[1];
+        Assert.Equal(older.BackgroundId, promoted.Request.BackgroundId);
+        Assert.Equal(0.0, promoted.PositionSeconds);
+        Assert.Equal(1, promoted.StartPlaybackCount);
+        MusicCoordinatorSnapshot playingOlder = h.Coordinator.GetSnapshot();
+        Assert.Equal("playing", playingOlder.State);
+        Assert.Equal(older.BackgroundId, playingOlder.BackgroundId);
+        Assert.Equal("Loop", playingOlder.Playback);
+        Assert.Equal(1.0f, playingOlder.EngineLevel.ChannelAudibility.GetValueOrDefault());
+        Assert.Empty(h.Log.Diagnostics);
+    }
 }
 
 internal static class MusicTestAssertions

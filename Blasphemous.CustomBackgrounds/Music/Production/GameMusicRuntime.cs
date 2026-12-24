@@ -32,6 +32,8 @@ internal sealed class MusicProductionDiagnostics
     public bool ByteArrayPinned { get; set; }
     public int ControlledFixtureCount { get; set; }
     public bool Disposed { get; set; }
+    public string AdvertisedRoute { get; set; }
+    public MusicEngineMixObservation EngineMix { get; set; }
 }
 
 // Main-thread production composition. The pure coordinator remains the sole ownership/health authority;
@@ -309,6 +311,8 @@ internal sealed class GameMusicRuntime : IDisposable
             ByteArrayPinned = active != null && active.IsByteArrayPinned,
             ControlledFixtureCount = _controlled.Count,
             Disposed = _disposed,
+            AdvertisedRoute = FmodMusicBackend.Route,
+            EngineMix = _backend.ObserveEngineMixReadOnly(),
         };
     }
 

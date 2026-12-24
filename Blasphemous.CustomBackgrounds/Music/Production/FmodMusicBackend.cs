@@ -73,6 +73,175 @@ internal sealed class FmodMusicBackend : IMusicPlaybackBackend
         return active.InjectNextHealthError();
     }
 
+    // Read-only engine getters for diagnostics in later real-game experiments. Nothing here sets
+    // volume, mute, paused, parameters, DSP or routing; the values are raw engine state and do
+    // not by themselves prove what reaches the custom channel's audible output.
+    internal MusicEngineMixObservation ObserveEngineMixReadOnly()
+    {
+        MusicEngineMixObservation mix = new MusicEngineMixObservation();
+        try
+        {
+            bool initialized = RuntimeManager.IsInitialized;
+            mix.RuntimeInitialized = initialized;
+            if (!initialized)
+            {
+                mix.Error = "the game's initialized FMOD runtime is unavailable.";
+                return mix;
+            }
+
+            FMOD.Studio.System studio = RuntimeManager.StudioSystem;
+            FMOD.Studio.Bus bus;
+            RESULT result = studio.getBus("bus:/MUSIC", out bus);
+            if (result != RESULT.OK)
+            {
+                mix.Error = "Studio getBus bus:/MUSIC failed (" + result + ").";
+                return mix;
+            }
+
+            mix.BusHandlePresent = bus.handle != IntPtr.Zero;
+            string path;
+            result = bus.getPath(out path);
+            if (result == RESULT.OK)
+            {
+                mix.BusPath = path;
+            }
+            else
+            {
+                mix.Error = AppendEngineError(mix.Error, "Studio Bus.getPath failed (" + result + ").");
+            }
+
+            float volume;
+            float finalVolume;
+            result = bus.getVolume(out volume, out finalVolume);
+            if (result == RESULT.OK)
+            {
+                mix.BusVolume = volume;
+                mix.BusFinalVolume = finalVolume;
+            }
+            else
+            {
+                mix.Error = AppendEngineError(mix.Error, "Studio Bus.getVolume failed (" + result + ").");
+            }
+
+            bool flag;
+            result = bus.getMute(out flag);
+            if (result == RESULT.OK)
+            {
+                mix.BusMute = flag;
+            }
+            else
+            {
+                mix.Error = AppendEngineError(mix.Error, "Studio Bus.getMute failed (" + result + ").");
+            }
+
+            result = bus.getPaused(out flag);
+            if (result == RESULT.OK)
+            {
+                mix.BusPaused = flag;
+            }
+            else
+            {
+                mix.Error = AppendEngineError(mix.Error, "Studio Bus.getPaused failed (" + result + ").");
+            }
+
+            ChannelGroup musicGroup;
+            result = bus.getChannelGroup(out musicGroup);
+            if (result == RESULT.OK && musicGroup.handle != IntPtr.Zero)
+            {
+                mix.BusChannelGroupPresent = true;
+                float groupVolume;
+                result = musicGroup.getVolume(out groupVolume);
+                if (result == RESULT.OK)
+                {
+                    mix.BusChannelGroupVolume = groupVolume;
+                }
+                else
+                {
+                    mix.Error = AppendEngineError(mix.Error, "music ChannelGroup.getVolume failed (" + result + ").");
+                }
+
+                result = musicGroup.getMute(out flag);
+                if (result == RESULT.OK)
+                {
+                    mix.BusChannelGroupMute = flag;
+                }
+                else
+                {
+                    mix.Error = AppendEngineError(mix.Error, "music ChannelGroup.getMute failed (" + result + ").");
+                }
+
+                result = musicGroup.getPaused(out flag);
+                if (result == RESULT.OK)
+                {
+                    mix.BusChannelGroupPaused = flag;
+                }
+                else
+                {
+                    mix.Error = AppendEngineError(mix.Error, "music ChannelGroup.getPaused failed (" + result + ").");
+                }
+
+                float groupAudibility;
+                result = musicGroup.getAudibility(out groupAudibility);
+                if (result == RESULT.OK)
+                {
+                    mix.BusChannelGroupAudibility = groupAudibility;
+                }
+                else
+                {
+                    mix.Error = AppendEngineError(mix.Error, "music ChannelGroup.getAudibility failed (" + result + ").");
+                }
+            }
+            else
+            {
+                mix.BusChannelGroupPresent = false;
+                mix.Error = AppendEngineError(mix.Error, "Studio Bus.getChannelGroup failed (" + result + ").");
+            }
+
+            ChannelGroup masterGroup;
+            result = RuntimeManager.LowlevelSystem.getMasterChannelGroup(out masterGroup);
+            if (result == RESULT.OK && masterGroup.handle != IntPtr.Zero)
+            {
+                mix.MasterGroupPresent = true;
+                float masterVolume;
+                result = masterGroup.getVolume(out masterVolume);
+                if (result == RESULT.OK)
+                {
+                    mix.MasterGroupVolume = masterVolume;
+                }
+                else
+                {
+                    mix.Error = AppendEngineError(mix.Error, "master ChannelGroup.getVolume failed (" + result + ").");
+                }
+
+                result = masterGroup.getMute(out flag);
+                if (result == RESULT.OK)
+                {
+                    mix.MasterGroupMute = flag;
+                }
+                else
+                {
+                    mix.Error = AppendEngineError(mix.Error, "master ChannelGroup.getMute failed (" + result + ").");
+                }
+            }
+            else
+            {
+                mix.MasterGroupPresent = false;
+                mix.Error = AppendEngineError(mix.Error, "getMasterChannelGroup failed (" + result + ").");
+            }
+        }
+        catch (Exception ex)
+        {
+            mix.Error = AppendEngineError(mix.Error, "reading engine mix diagnostics threw " + ex.GetType().Name + ": " + ex.Message);
+        }
+
+        return mix;
+    }
+
+    private static string AppendEngineError(string existing, string error)
+    {
+        return string.IsNullOrEmpty(existing) ? error : existing + " " + error;
+    }
+
     public IMusicPlaybackStartAttempt BeginStart(MusicPlaybackStartRequest request, Action<MusicPlaybackStartToken, MusicStartResult> completed)
     {
         if (completed == null)
@@ -533,7 +702,7 @@ internal sealed class FmodMusicHandle : IMusicPlaybackHandle
             _lastObservedPositionSeconds = position;
             if (playing)
             {
-                return MusicPlaybackObservation.Playing(position);
+                return MusicPlaybackObservation.Playing(position, ObserveChannelLevelReadOnly());
             }
 
             _channelStopped = true;
@@ -544,6 +713,59 @@ internal sealed class FmodMusicHandle : IMusicPlaybackHandle
         {
             return MusicPlaybackObservation.Error("FMOD playback observation threw " + ex.GetType().Name + ": " + ex.Message, _inducedStop);
         }
+    }
+
+    // Diagnostic read-only channel getters. Never sets volume, mute, paused, DSP, loop or position.
+    // Getter failures are recorded as telemetry only and never change playback health.
+    private MusicEngineLevelObservation ObserveChannelLevelReadOnly()
+    {
+        MusicEngineLevelObservation level = new MusicEngineLevelObservation();
+        try
+        {
+            float volume;
+            RESULT result = _channel.getVolume(out volume);
+            if (result == RESULT.OK)
+            {
+                level.ChannelVolume = volume;
+            }
+            else
+            {
+                level.Error = "FMOD Channel.getVolume failed (" + result + ").";
+            }
+
+            bool mute;
+            result = _channel.getMute(out mute);
+            if (result == RESULT.OK)
+            {
+                level.ChannelMute = mute;
+            }
+            else
+            {
+                level.Error = AppendLevelError(level.Error, "FMOD Channel.getMute failed (" + result + ").");
+            }
+
+            float audibility;
+            result = _channel.getAudibility(out audibility);
+            if (result == RESULT.OK)
+            {
+                level.ChannelAudibility = audibility;
+            }
+            else
+            {
+                level.Error = AppendLevelError(level.Error, "FMOD Channel.getAudibility failed (" + result + ").");
+            }
+        }
+        catch (Exception ex)
+        {
+            level.Error = AppendLevelError(level.Error, "reading FMOD Channel diagnostics threw " + ex.GetType().Name + ": " + ex.Message);
+        }
+
+        return level;
+    }
+
+    private static string AppendLevelError(string existing, string error)
+    {
+        return string.IsNullOrEmpty(existing) ? error : existing + " " + error;
     }
 
     public MusicCleanupResult StopAndRelease()

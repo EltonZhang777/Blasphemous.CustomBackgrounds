@@ -227,6 +227,8 @@ internal sealed class FakeHandle : IMusicPlaybackHandle
         PositionSeconds = 0.0;
         PinRetained = true;
         SoundHeld = true;
+        EngineOwnedChannelVolume = 1.0f;
+        EngineOwnedChannelAudibility = 1.0f;
     }
 
     public FakeBackend Backend { get; private set; }
@@ -248,6 +250,38 @@ internal sealed class FakeHandle : IMusicPlaybackHandle
     public bool SoundReleased { get; private set; }
     public bool SoundHeld { get; private set; }
     public bool PinRetained { get; private set; }
+    public float EngineOwnedChannelVolume { get; private set; }
+    public bool EngineOwnedChannelMute { get; private set; }
+    public float EngineOwnedChannelAudibility { get; private set; }
+    public int EngineOwnedLevelChangeCount { get; private set; }
+
+    // Test-double state only: models values a real engine might report after its own temporary
+    // processing. Changing them never writes audio and is not evidence of real mixing.
+    public void SetEngineOwnedTemporaryLevel(float audibility, bool muted, float channelVolume = 1.0f)
+    {
+        EngineOwnedChannelVolume = channelVolume;
+        EngineOwnedChannelMute = muted;
+        EngineOwnedChannelAudibility = audibility;
+        EngineOwnedLevelChangeCount++;
+    }
+
+    public void RestoreEngineOwnedNormalLevel()
+    {
+        EngineOwnedChannelVolume = 1.0f;
+        EngineOwnedChannelMute = false;
+        EngineOwnedChannelAudibility = 1.0f;
+        EngineOwnedLevelChangeCount++;
+    }
+
+    private MusicEngineLevelObservation SnapshotEngineOwnedLevel()
+    {
+        return new MusicEngineLevelObservation
+        {
+            ChannelVolume = EngineOwnedChannelVolume,
+            ChannelMute = EngineOwnedChannelMute,
+            ChannelAudibility = EngineOwnedChannelAudibility,
+        };
+    }
 
     public MusicStartResult StartPlayback()
     {
@@ -279,6 +313,8 @@ internal sealed class FakeHandle : IMusicPlaybackHandle
 
         if (!Playing)
         {
+            // Mirrors production: stopped observations never query level getters on a channel
+            // that may already be recycled; level is sampled only while playing.
             return MusicPlaybackObservation.Stopped(PositionSeconds);
         }
 
@@ -287,7 +323,7 @@ internal sealed class FakeHandle : IMusicPlaybackHandle
             return Backend.ObserveOverride.Value;
         }
 
-        return MusicPlaybackObservation.Playing(PositionSeconds);
+        return MusicPlaybackObservation.Playing(PositionSeconds, SnapshotEngineOwnedLevel());
     }
 
     public MusicCleanupResult StopAndRelease()

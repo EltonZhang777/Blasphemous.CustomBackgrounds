@@ -14,6 +14,7 @@ internal sealed class MusicCoordinatorSnapshot
     public double? DurationSeconds { get; set; }
     public double? ElapsedSeconds { get; set; }
     public double? PositionSeconds { get; set; }
+    public MusicEngineLevelObservation EngineLevel { get; set; }
     public double? WorkerMilliseconds { get; set; }
     public double? EngineMilliseconds { get; set; }
     public long? ByteLength { get; set; }
@@ -101,6 +102,7 @@ internal sealed class MusicCoordinator
     private double _startedAtSeconds;
     private double _finishedElapsedSeconds;
     private double _lastObservedPositionSeconds;
+    private MusicEngineLevelObservation _lastEngineLevel;
     private double? _lastWorkerMilliseconds;
     private double? _lastEngineMilliseconds;
     private long? _lastByteLength;
@@ -325,6 +327,7 @@ internal sealed class MusicCoordinator
         _handle = null;
         _owner = null;
         _ownerState = MusicOwnerState.None;
+        _lastEngineLevel = null;
 
         CancelPreparation(pending, token);
         CancelStartAttempt(pendingStartContext == null ? null : pendingStartContext.Attempt, pendingStartContext == null ? null : pendingStartContext.Token);
@@ -408,6 +411,8 @@ internal sealed class MusicCoordinator
                 snapshot.ElapsedSeconds = _finishedElapsedSeconds;
                 snapshot.PositionSeconds = _lastObservedPositionSeconds;
             }
+
+            snapshot.EngineLevel = _lastEngineLevel;
         }
 
         string[] ids = new string[_active.Count];
@@ -448,6 +453,7 @@ internal sealed class MusicCoordinator
         _startedAtSeconds = 0.0;
         _finishedElapsedSeconds = 0.0;
         _lastObservedPositionSeconds = 0.0;
+        _lastEngineLevel = null;
         _route = null;
 
         MusicLoadAttemptToken token = new MusicLoadAttemptToken(entry.Registration.BackgroundId, generation);
@@ -501,6 +507,7 @@ internal sealed class MusicCoordinator
         _owner = null;
         _ownerState = MusicOwnerState.None;
         _ownerGeneration = 0;
+        _lastEngineLevel = null;
 
         CancelPreparation(pending, token);
         CancelStartAttempt(pendingStartContext == null ? null : pendingStartContext.Attempt, pendingStartContext == null ? null : pendingStartContext.Token);
@@ -1114,6 +1121,7 @@ internal sealed class MusicCoordinator
         _owner = null;
         _ownerState = MusicOwnerState.None;
         _ownerGeneration = 0;
+        _lastEngineLevel = null;
 
         Report(new MusicDiagnostic(owner.Registration.BackgroundId, stage, reason ?? "music load failed.", induced));
         MusicObservation failed = ObservationForEntry(owner, owner.Registration.BackgroundId, generation, "load_failed", owner.Registration, generation);
@@ -1154,6 +1162,7 @@ internal sealed class MusicCoordinator
         _currentToken = null;
         _pendingPreparation = null;
         _pendingStartContext = null;
+        _lastEngineLevel = null;
         Publish(new MusicObservation { Kind = "silent", State = "silent", Reason = "no-eligible-active-owner", Success = true });
     }
 
@@ -1187,6 +1196,11 @@ internal sealed class MusicCoordinator
         {
             HandleRuntimeFailure(owner, generation, "playback reported an invalid position.", observed.Induced);
             return;
+        }
+
+        if (observed.Level != null)
+        {
+            _lastEngineLevel = observed.Level;
         }
 
         double elapsed = Math.Max(0.0, _clock.NowSeconds - _startedAtSeconds);
@@ -1277,6 +1291,7 @@ internal sealed class MusicCoordinator
         _owner = null;
         _ownerState = MusicOwnerState.None;
         _ownerGeneration = 0;
+        _lastEngineLevel = null;
 
         double elapsed = Math.Max(0.0, _clock.NowSeconds - _startedAtSeconds);
         // Stop/release is attempted immediately. Ownership is retained in _retainedCleanup if any
