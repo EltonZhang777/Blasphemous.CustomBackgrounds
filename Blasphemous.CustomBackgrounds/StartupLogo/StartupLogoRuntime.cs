@@ -3,6 +3,7 @@ using Blasphemous.ModdingAPI;
 using Gameplay.UI.Others.MenuLogic;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using UnityEngine;
 using UnityEngine.UI;
@@ -20,13 +21,13 @@ internal sealed class StartupLogoRuntime
     private readonly Dictionary<string, BlasMod> _declaringMods = new(StringComparer.Ordinal);
     private CustomBackgrounds _owner;
     private Texture2D _ownedTexture;
-    private Sprite _ownedSprite;
+    private readonly List<Sprite> _ownedSprites = new();
     private GameObject _customLayer;
     private Image _customImage;
     private StartupLogoSession _session;
     private NativeLandingView _nativeView;
     private bool _preparationReported;
-    private StartupLogoStaticPreparation _preparation;
+    private StartupLogoMediaPreparation _preparation;
     private StartupLogoMetadata _preparingMetadata;
     private StartupLogoPreparationPump _pump;
     private bool _firstLandingObserved;
@@ -105,7 +106,8 @@ internal sealed class StartupLogoRuntime
 
     /// <summary>
     /// Starts one-time background preparation as soon as registrations are available. This method only
-    /// resolves a path and starts workers; file reads, CRC checks and Unity decoding never happen here.
+    /// resolves a path and starts one worker for that selected candidate; file reads, CRC checks and Unity
+    /// decoding never happen here.
     /// </summary>
     internal void PrepareSelectedCandidate()
     {
@@ -116,9 +118,10 @@ internal sealed class StartupLogoRuntime
 
         _preparationReported = true;
         StartupLogoPreparationDecision decision = _coordinator.BeginPreparation();
-        if (decision.Action == StartupLogoPreparationAction.PrepareStatic)
+        if (decision.Action == StartupLogoPreparationAction.PrepareStatic
+            || decision.Action == StartupLogoPreparationAction.PrepareAnimated)
         {
-            StartStaticPreparation(decision.Metadata);
+            StartMediaPreparation(decision.Metadata);
         }
 
         PublishDiagnostics();
@@ -251,15 +254,33 @@ internal sealed class StartupLogoRuntime
             return;
         }
 
-        StartupLogoOpacityDecision decision = _coordinator.UpdateOpacity(nativeGroup.alpha);
-        if (!decision.ShouldApply)
+        StartupLogoOpacityDecision opacity = _coordinator.UpdateOpacity(nativeGroup.alpha);
+        if (opacity.ShouldApply)
+        {
+            Color color = image.color;
+            color.a = opacity.Opacity;
+            image.color = color;
+        }
+
+        // Animation time is independent of the native fade. It is advanced every visible frame, including
+        // both fades and fully transparent observations, and ends only when the native session is released.
+        StartupLogoAnimationFrameDecision animation = _coordinator.UpdateAnimation(Time.unscaledDeltaTime);
+        if (!animation.ShouldApply)
         {
             return;
         }
 
-        Color color = image.color;
-        color.a = decision.Opacity;
-        image.color = color;
+        int frameIndex = animation.FrameIndex;
+        if (frameIndex < 0 || frameIndex >= _ownedSprites.Count)
+        {
+            _coordinator.ReportActivationFailed("the active Animated presentation had no owned sprite for frame " + frameIndex);
+            // ReportActivationFailed clears coordinator ownership. This session already hid the native
+            // images successfully, so its teardown must still restore them.
+            ReleaseSession(session, false, true);
+            return;
+        }
+
+        image.sprite = _ownedSprites[frameIndex];
     }
 
     internal void OnSessionDestroyed(StartupLogoSession session)
@@ -279,6 +300,7 @@ internal sealed class StartupLogoRuntime
             else
             {
                 ClearPendingFirstLanding();
+                _coordinator.NotifyNativeLandingUnloading();
                 ReleaseMedia();
                 _nativeView = null;
             }
@@ -293,7 +315,7 @@ internal sealed class StartupLogoRuntime
         PublishDiagnostics();
     }
 
-    private void StartStaticPreparation(StartupLogoMetadata metadata)
+    private void StartMediaPreparation(StartupLogoMetadata metadata)
     {
         string failureReason = null;
         try
@@ -309,7 +331,10 @@ internal sealed class StartupLogoRuntime
                 if (TryResolveSelectedFile(declaringMod, metadata.FileName, out fullPath, out failureReason))
                 {
                     EnsurePreparationPump();
-                    StartupLogoStaticPreparation preparation = new(fullPath);
+                    StartupLogoAnimationImport animationImport = metadata.SpriteType == StartupLogoSpriteType.Animated
+                        ? metadata.AnimationImportInfo
+                        : null;
+                    StartupLogoMediaPreparation preparation = new(fullPath, animationImport);
                     _preparingMetadata = metadata;
                     _preparation = preparation;
                     return;
@@ -318,12 +343,12 @@ internal sealed class StartupLogoRuntime
         }
         catch (Exception exception)
         {
-            failureReason = "the selected static image could not start background preparation: " + Describe(exception);
+            failureReason = "the selected startup logo media could not start background preparation: " + Describe(exception);
         }
 
         CancelPreparation();
         _coordinator.ReportPreparationFailed(
-            failureReason ?? "the selected static image could not start background preparation");
+            failureReason ?? "the selected startup logo media could not start background preparation");
     }
 
     private void EnsurePreparationPump()
@@ -396,7 +421,7 @@ internal sealed class StartupLogoRuntime
     /// </summary>
     internal void PumpPreparation()
     {
-        StartupLogoStaticPreparation pending = _preparation;
+        StartupLogoMediaPreparation pending = _preparation;
         if (pending == null)
         {
             return;
@@ -410,7 +435,7 @@ internal sealed class StartupLogoRuntime
                 return;
             }
 
-            StartupLogoStaticLoadResult result;
+            StartupLogoMediaLoadResult result;
             if (!pending.TryTake(out result))
             {
                 return;
@@ -430,27 +455,47 @@ internal sealed class StartupLogoRuntime
             }
             else
             {
-                string failureReason;
+                string failureReason = null;
+                bool decoded = false;
                 if (metadata == null)
                 {
                     failureReason = "the prepared candidate metadata was unavailable";
                 }
-                else if (!DecodeStatic(metadata, result.Bytes, result.Header, out failureReason))
+                else if (metadata.SpriteType == StartupLogoSpriteType.Animated)
+                {
+                    if (result.AnimationPlan == null)
+                    {
+                        failureReason = "the prepared Animated spritesheet had no complete frame plan";
+                    }
+                    else
+                    {
+                        decoded = DecodeAnimated(metadata, result.Bytes, result.Header, result.AnimationPlan, out failureReason);
+                        if (decoded && !_coordinator.ReportPreparationSucceeded(result.AnimationPlan))
+                        {
+                            failureReason = "the prepared Animated frame plan did not match the selected candidate";
+                        }
+                    }
+                }
+                else
+                {
+                    decoded = DecodeStatic(metadata, result.Bytes, result.Header, out failureReason);
+                    if (decoded && !_coordinator.ReportPreparationSucceeded())
+                    {
+                        failureReason = "the prepared Static sprite could not be latched as ready";
+                    }
+                }
+
+                if (!decoded || !string.IsNullOrEmpty(failureReason))
                 {
                     _coordinator.ReportPreparationFailed(failureReason);
-                }
-                else if (!_coordinator.ReportPreparationSucceeded())
-                {
                     ReleaseMedia();
-                    PublishDiagnostics();
-                    return;
                 }
             }
         }
         catch (Exception exception)
         {
             CancelPreparation();
-            _coordinator.ReportPreparationFailed("the selected static image could not be prepared: " + Describe(exception));
+            _coordinator.ReportPreparationFailed("the selected startup logo media could not be prepared: " + Describe(exception));
             ReleaseMedia();
         }
 
@@ -459,7 +504,7 @@ internal sealed class StartupLogoRuntime
 
     private void CancelPreparation()
     {
-        StartupLogoStaticPreparation pending = _preparation;
+        StartupLogoMediaPreparation pending = _preparation;
         _preparation = null;
         _preparingMetadata = null;
         if (pending != null)
@@ -488,6 +533,50 @@ internal sealed class StartupLogoRuntime
         }
     }
 
+    private bool TryDecodeTexture(
+        StartupLogoMetadata metadata,
+        byte[] bytes,
+        PngHeader expected,
+        out Texture2D texture,
+        out string failureReason)
+    {
+        texture = null;
+        failureReason = null;
+        Texture2D candidate = null;
+        try
+        {
+            candidate = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+            candidate.name = "StartupLogo_" + metadata.Name + "_Texture";
+            if (!ImageConversion.LoadImage(candidate, bytes, false))
+            {
+                failureReason = "Unity's PNG decoder did not accept the complete selected image";
+            }
+            else if (candidate.width != expected.Width || candidate.height != expected.Height)
+            {
+                failureReason = "Unity decoded dimensions that do not match the validated PNG header";
+            }
+            else
+            {
+                candidate.wrapMode = TextureWrapMode.Clamp;
+                candidate.filterMode = FilterMode.Point;
+                texture = candidate;
+                candidate = null;
+                return true;
+            }
+        }
+        catch (Exception exception)
+        {
+            failureReason = "Unity's PNG decoder could not prepare the selected image: " + Describe(exception);
+        }
+
+        if (candidate != null)
+        {
+            DestroyFailedPreparationTexture(candidate);
+        }
+
+        return false;
+    }
+
     private bool DecodeStatic(
         StartupLogoMetadata metadata,
         byte[] bytes,
@@ -495,25 +584,21 @@ internal sealed class StartupLogoRuntime
         out string failureReason)
     {
         failureReason = null;
-        Texture2D texture = null;
+        if (!TryDecodeTexture(metadata, bytes, expected, out Texture2D texture, out failureReason))
+        {
+            return false;
+        }
+
         Sprite sprite = null;
         try
         {
-            texture = new Texture2D(2, 2, TextureFormat.RGBA32, false);
-            texture.name = "StartupLogo_" + metadata.Name + "_Texture";
-            if (!ImageConversion.LoadImage(texture, bytes, false))
+            StartupLogoSpriteImport import = metadata.SpriteImportInfo;
+            if (import == null)
             {
-                failureReason = "Unity's PNG decoder did not accept the complete selected image";
-            }
-            else if (texture.width != expected.Width || texture.height != expected.Height)
-            {
-                failureReason = "Unity decoded dimensions that do not match the validated PNG header";
+                failureReason = "the validated Static sprite import settings were unavailable";
             }
             else
             {
-                texture.wrapMode = TextureWrapMode.Clamp;
-                texture.filterMode = FilterMode.Point;
-                StartupLogoSpriteImport import = metadata.SpriteImportInfo;
                 sprite = Sprite.Create(
                     texture,
                     new Rect(0f, 0f, (float)texture.width, (float)texture.height),
@@ -522,10 +607,17 @@ internal sealed class StartupLogoRuntime
                     0u,
                     SpriteMeshType.FullRect,
                     Vector4.zero);
-                sprite.name = "StartupLogo_" + metadata.Name + "_Sprite";
-                _ownedTexture = texture;
-                _ownedSprite = sprite;
-                return true;
+                if (sprite == null)
+                {
+                    failureReason = "Unity did not create a usable Sprite for the complete selected image";
+                }
+                else
+                {
+                    sprite.name = "StartupLogo_" + metadata.Name + "_Sprite";
+                    _ownedSprites.Add(sprite);
+                    _ownedTexture = texture;
+                    return true;
+                }
             }
         }
         catch (Exception exception)
@@ -535,28 +627,125 @@ internal sealed class StartupLogoRuntime
 
         if (sprite != null)
         {
-            UnityEngine.Object.Destroy(sprite);
+            DestroyFailedPreparationSprite(sprite);
         }
 
-        if (texture != null)
+        DestroyFailedPreparationTexture(texture);
+        return false;
+    }
+
+    private bool DecodeAnimated(
+        StartupLogoMetadata metadata,
+        byte[] bytes,
+        PngHeader expected,
+        StartupLogoAnimationPlan plan,
+        out string failureReason)
+    {
+        failureReason = null;
+        if (!TryDecodeTexture(metadata, bytes, expected, out Texture2D texture, out failureReason))
+        {
+            return false;
+        }
+
+        List<Sprite> created = new();
+        StartupLogoAnimationPreparation preparation = new(plan);
+        try
+        {
+            for (int frameIndex = 0; frameIndex < plan.FrameCount; frameIndex++)
+            {
+                StartupLogoAnimationFrameRect frame = plan.GetFrameRect(frameIndex);
+                Sprite sprite = Sprite.Create(
+                    texture,
+                    new Rect((float)frame.X, (float)frame.Y, (float)frame.Width, (float)frame.Height),
+                    new Vector2(0.5f, 0f),
+                    100f,
+                    0u,
+                    SpriteMeshType.FullRect,
+                    Vector4.zero);
+                if (sprite == null)
+                {
+                    failureReason = $"Animated frame {frameIndex} could not be created as a usable Unity Sprite";
+                    break;
+                }
+
+                created.Add(sprite);
+                string acceptReason = null;
+                if (sprite.texture != texture
+                    || !preparation.TryAcceptFrame(frameIndex, out acceptReason))
+                {
+                    failureReason = string.IsNullOrEmpty(acceptReason)
+                        ? $"Animated frame {frameIndex} did not reference the owned decoded texture"
+                        : $"Animated frame {frameIndex} was not accepted: {acceptReason}";
+                    break;
+                }
+
+                sprite.name = "StartupLogo_" + metadata.Name + "_Frame_" + frameIndex.ToString("D4", CultureInfo.InvariantCulture);
+            }
+        }
+        catch (Exception exception)
+        {
+            failureReason = $"Unity could not create all Animated frames after {preparation.PreparedFrameCount} of {plan.FrameCount} were accepted: {Describe(exception)}";
+        }
+
+        if (failureReason == null && !preparation.IsReady)
+        {
+            failureReason = $"only {preparation.PreparedFrameCount} of {plan.FrameCount} Animated frames were accepted";
+        }
+
+        if (failureReason != null)
+        {
+            string detail = $"only {preparation.PreparedFrameCount} of {plan.FrameCount} frames could be prepared; {failureReason}";
+            foreach (Sprite createdSprite in created)
+            {
+                DestroyFailedPreparationSprite(createdSprite);
+            }
+
+            DestroyFailedPreparationTexture(texture);
+            failureReason = detail;
+            return false;
+        }
+
+        _ownedSprites.AddRange(created);
+        _ownedTexture = texture;
+        return true;
+    }
+
+    private void DestroyFailedPreparationSprite(Sprite sprite)
+    {
+        try
+        {
+            UnityEngine.Object.Destroy(sprite);
+        }
+        catch (Exception exception)
+        {
+            _coordinator.ReportCleanupFailure("a frame Sprite from failed preparation could not be released: " + Describe(exception));
+        }
+    }
+
+    private void DestroyFailedPreparationTexture(Texture2D texture)
+    {
+        try
         {
             UnityEngine.Object.Destroy(texture);
         }
-
-        return false;
+        catch (Exception exception)
+        {
+            _coordinator.ReportCleanupFailure("a Texture2D from failed preparation could not be released: " + Describe(exception));
+        }
     }
 
     private void Activate(NativeLandingView nativeView, StartupLogoPresentationDecision decision)
     {
-        if (_ownedSprite == null || _ownedTexture == null)
+        if (_ownedTexture == null || _ownedSprites.Count == 0)
         {
-            throw new InvalidOperationException("the ready static sprite was unavailable");
+            throw new InvalidOperationException("the ready startup logo sprite or frame set was unavailable");
         }
 
+        Sprite firstSprite = _ownedSprites[0];
         StartupLogoLayoutResult layout = StartupLogoLayout.Calculate(
             decision.Metadata.FitType,
-            (float)_ownedTexture.width,
-            (float)_ownedTexture.height);
+            firstSprite.rect.width,
+            firstSprite.rect.height);
         Transform layerParent = nativeView.MainImage.transform.parent;
         GameObject layer = new("StartupLogo_CustomLayer", typeof(RectTransform));
         _customLayer = layer;
@@ -572,7 +761,7 @@ internal sealed class StartupLogoRuntime
         rect.sizeDelta = new Vector2(layout.Width, layout.Height);
         Image image = layer.AddComponent<Image>();
         _customImage = image;
-        image.sprite = _ownedSprite;
+        image.sprite = firstSprite;
         image.type = Image.Type.Simple;
         image.preserveAspect = layout.PreserveAspect;
         image.raycastTarget = false;
@@ -604,7 +793,7 @@ internal sealed class StartupLogoRuntime
         _nativeView = null;
     }
 
-    private void ReleaseSession(StartupLogoSession session, bool layerAlreadyDestroying)
+    private void ReleaseSession(StartupLogoSession session, bool layerAlreadyDestroying, bool restoreActivatedNativeImages = false)
     {
         if (!ReferenceEquals(_session, session))
         {
@@ -615,7 +804,7 @@ internal sealed class StartupLogoRuntime
         try
         {
             StartupLogoCleanupDecision decision = _coordinator.NotifyNativeLandingUnloading();
-            if (decision.ShouldRestoreNativeImages && _nativeView != null)
+            if ((decision.ShouldRestoreNativeImages || restoreActivatedNativeImages) && _nativeView != null)
             {
                 try
                 {
@@ -676,9 +865,9 @@ internal sealed class StartupLogoRuntime
     private void ReleaseMedia()
     {
         CancelPreparation();
-        Sprite sprite = _ownedSprite;
+        Sprite[] sprites = _ownedSprites.ToArray();
+        _ownedSprites.Clear();
         Texture2D texture = _ownedTexture;
-        _ownedSprite = null;
         _ownedTexture = null;
         Image image = _customImage;
         _customImage = null;
@@ -694,21 +883,33 @@ internal sealed class StartupLogoRuntime
             }
         }
 
-        try
+        foreach (Sprite sprite in sprites)
         {
-            if (sprite != null)
+            if (sprite == null)
+            {
+                continue;
+            }
+
+            try
             {
                 UnityEngine.Object.Destroy(sprite);
             }
+            catch (Exception exception)
+            {
+                _coordinator.ReportCleanupFailure("an owned startup logo Sprite could not be released: " + Describe(exception));
+            }
+        }
 
-            if (texture != null)
+        if (texture != null)
+        {
+            try
             {
                 UnityEngine.Object.Destroy(texture);
             }
-        }
-        catch (Exception exception)
-        {
-            _coordinator.ReportCleanupFailure(Describe(exception));
+            catch (Exception exception)
+            {
+                _coordinator.ReportCleanupFailure("an owned startup logo Texture2D could not be released: " + Describe(exception));
+            }
         }
     }
 

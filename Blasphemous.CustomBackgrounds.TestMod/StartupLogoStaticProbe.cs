@@ -19,6 +19,12 @@ public sealed class StartupLogoStaticProbe : MonoBehaviour
     private Landing _landing;
     private CanvasGroup _nativePrompt;
     private Image _customImage;
+    private bool _hasSpriteSample;
+    private int _observedSpriteInstanceId;
+    private int _spriteSamplesForLanding;
+    private float _firstSpriteSampleTime;
+    private float _previousSpriteSampleTime;
+    private bool _lastCustomPresentationPresent;
     private int _landingNumber;
     private bool _observingLanding;
     private float _lastNativeAlpha = float.NaN;
@@ -42,11 +48,20 @@ public sealed class StartupLogoStaticProbe : MonoBehaviour
 
     private void LateUpdate()
     {
-        if (_landing == null || !_landing.isActiveAndEnabled || _nativePrompt == null || _customImage == null)
+        if (_landing == null)
         {
             return;
         }
 
+        // A presentation pump Update may run before or after this probe's Update. Observe again after every
+        // Update has had a chance to run, binding a late layer before sampling its first visible frame.
+        ObserveCustomPresentationChange();
+        if (!_landing.isActiveAndEnabled || _nativePrompt == null || _customImage == null)
+        {
+            return;
+        }
+
+        ObserveCustomSprite(Time.unscaledTime);
         float nativeAlpha = _nativePrompt.alpha;
         float customAlpha = _customImage.color.a;
         if (Changed(nativeAlpha, _lastNativeAlpha) || Changed(customAlpha, _lastCustomAlpha))
@@ -54,6 +69,7 @@ public sealed class StartupLogoStaticProbe : MonoBehaviour
             Emit(
                 "OPACITY_SAMPLE",
                 "landingNumber=" + _landingNumber
+                + " unityUnscaledTimeSeconds=" + F(Time.unscaledTime)
                 + " pressAKeyCanvasGroupAlpha=" + F(nativeAlpha)
                 + " customImageAlpha=" + F(customAlpha)
                 + " customImageEnabled=" + _customImage.enabled
@@ -77,7 +93,8 @@ public sealed class StartupLogoStaticProbe : MonoBehaviour
                     "landingNumber=" + _landingNumber
                     + " landingDestroyed=true nativeHierarchyQueryable=false"
                     + " customLayerFoundInActiveHierarchy=" + (GameObject.Find("StartupLogo_CustomLayer") != null)
-                    + " nativePressImageSurvived=false resourceAuditScheduledForNextFrame=true");
+                    + " nativePressImageSurvived=false observedCustomSpriteSamples=" + _spriteSamplesForLanding
+                    + " resourceAuditScheduledForNextFrame=true");
                 ResetLandingObservation();
                 ScheduleResourceAudit("landingUnloaded");
             }
@@ -91,6 +108,7 @@ public sealed class StartupLogoStaticProbe : MonoBehaviour
                 _lastCustomAlpha = float.NaN;
                 _lastDisabledState = null;
                 DiscoverPresented(current);
+                ScheduleResourceAudit("landingPresented");
             }
 
             return;
@@ -102,7 +120,108 @@ public sealed class StartupLogoStaticProbe : MonoBehaviour
             return;
         }
 
+        ObserveCustomPresentationChange();
         _lastDisabledState = null;
+    }
+
+    private void ObserveCustomSprite(float unscaledTime)
+    {
+        Sprite sprite = _customImage.sprite;
+        int instanceId = sprite == null ? 0 : sprite.GetInstanceID();
+        if (_hasSpriteSample && instanceId == _observedSpriteInstanceId)
+        {
+            return;
+        }
+
+        bool firstSample = !_hasSpriteSample;
+        float elapsedSinceFirst = firstSample ? 0f : unscaledTime - _firstSpriteSampleTime;
+        string elapsedSincePrevious = firstSample
+            ? "firstSample"
+            : F(unscaledTime - _previousSpriteSampleTime);
+        if (firstSample)
+        {
+            _firstSpriteSampleTime = unscaledTime;
+        }
+
+        _previousSpriteSampleTime = unscaledTime;
+        _hasSpriteSample = true;
+        _observedSpriteInstanceId = instanceId;
+        _spriteSamplesForLanding++;
+        Texture2D texture = sprite == null ? null : sprite.texture;
+        Emit(
+            "CUSTOM_SPRITE_SAMPLE",
+            "landingNumber=" + _landingNumber
+            + " sampleIndex=" + _spriteSamplesForLanding
+            + " unityUnscaledTimeSeconds=" + F(unscaledTime)
+            + " elapsedSinceFirstSpriteSampleSeconds=" + F(elapsedSinceFirst)
+            + " elapsedSincePreviousSpriteSampleSeconds=" + elapsedSincePrevious
+            + " spriteName=" + (sprite == null ? "none" : sprite.name)
+            + " spriteInstanceId=" + instanceId
+            + " spriteRectX=" + (sprite == null ? "none" : F(sprite.rect.x))
+            + " spriteRectY=" + (sprite == null ? "none" : F(sprite.rect.y))
+            + " spriteRectWidth=" + (sprite == null ? "none" : F(sprite.rect.width))
+            + " spriteRectHeight=" + (sprite == null ? "none" : F(sprite.rect.height))
+            + " spritePixelsPerUnit=" + (sprite == null ? "none" : F(sprite.pixelsPerUnit))
+            + " textureName=" + (texture == null ? "none" : texture.name)
+            + " textureInstanceId=" + (texture == null ? "0" : texture.GetInstanceID().ToString(CultureInfo.InvariantCulture))
+            + " textureWidth=" + (texture == null ? "none" : texture.width.ToString(CultureInfo.InvariantCulture))
+            + " textureHeight=" + (texture == null ? "none" : texture.height.ToString(CultureInfo.InvariantCulture))
+            + " pressAKeyCanvasGroupAlpha=" + F(_nativePrompt.alpha)
+            + " customImageAlpha=" + F(_customImage.color.a)
+            + " customImageEnabled=" + _customImage.enabled
+            + " customObjectActive=" + _customImage.gameObject.activeInHierarchy
+            + " nativeLandingActiveAndEnabled=" + _landing.isActiveAndEnabled);
+    }
+
+    private void ObserveCustomPresentationChange()
+    {
+        GameObject layer = GameObject.Find("StartupLogo_CustomLayer");
+        Image image = layer == null ? null : layer.GetComponent<Image>();
+        RectTransform rect = layer == null ? null : layer.GetComponent<RectTransform>();
+        bool presented = layer != null && image != null && rect != null;
+        bool sameBoundImage = !presented || (_customImage != null && _customImage.GetInstanceID() == image.GetInstanceID());
+        if (presented == _lastCustomPresentationPresent && sameBoundImage)
+        {
+            return;
+        }
+
+        bool previouslyPresented = _lastCustomPresentationPresent;
+        _lastCustomPresentationPresent = presented;
+        if (presented)
+        {
+            _customImage = image;
+            ResetCustomSampleTracking();
+            _lastNativeAlpha = float.NaN;
+        }
+        else
+        {
+            // Keep this landing's sample count and scheduled audits; only the disappeared binding is cleared.
+            _customImage = null;
+            ResetCustomSampleTracking();
+        }
+
+        Sprite sprite = image == null ? null : image.sprite;
+        Emit(
+            "CUSTOM_PRESENTATION_CHANGED",
+            "landingNumber=" + _landingNumber
+            + " unityUnscaledTimeSeconds=" + F(Time.unscaledTime)
+            + " previousCustomPresentationPresent=" + previouslyPresented
+            + " customPresentationPresent=" + presented
+            + " customLayerFoundInActiveHierarchy=" + (layer != null)
+            + " customImageEnabled=" + (image != null && image.enabled)
+            + " customObjectActive=" + (image != null && image.gameObject.activeInHierarchy)
+            + " customSpriteName=" + (sprite == null ? "none" : sprite.name)
+            + " pressAKeyCanvasGroupAlpha=" + (_nativePrompt == null ? "none" : F(_nativePrompt.alpha))
+            + " nativeLandingActiveAndEnabled=" + _landing.isActiveAndEnabled);
+    }
+
+    private void ResetCustomSampleTracking()
+    {
+        _hasSpriteSample = false;
+        _observedSpriteInstanceId = 0;
+        _firstSpriteSampleTime = 0f;
+        _previousSpriteSampleTime = 0f;
+        _lastCustomAlpha = float.NaN;
     }
 
     private void ResetLandingObservation()
@@ -111,6 +230,12 @@ public sealed class StartupLogoStaticProbe : MonoBehaviour
         _observingLanding = false;
         _nativePrompt = null;
         _customImage = null;
+        _hasSpriteSample = false;
+        _observedSpriteInstanceId = 0;
+        _spriteSamplesForLanding = 0;
+        _firstSpriteSampleTime = 0f;
+        _previousSpriteSampleTime = 0f;
+        _lastCustomPresentationPresent = false;
         _lastNativeAlpha = float.NaN;
         _lastCustomAlpha = float.NaN;
         _lastDisabledState = null;
@@ -255,7 +380,11 @@ public sealed class StartupLogoStaticProbe : MonoBehaviour
         GameObject customLayer = GameObject.Find("StartupLogo_CustomLayer");
         _customImage = customLayer == null ? null : customLayer.GetComponent<Image>();
         RectTransform customRect = customLayer == null ? null : customLayer.GetComponent<RectTransform>();
+        Sprite presentedSprite = _customImage == null ? null : _customImage.sprite;
         bool customPresented = customLayer != null && _customImage != null && customRect != null;
+        _lastCustomPresentationPresent = customPresented;
+        ResetCustomSampleTracking();
+        _spriteSamplesForLanding = 0;
         string layerState = "landingNumber=" + _landingNumber
             + " mainMenuImageActiveAndEnabled=" + (mainImage != null && mainImage.enabled && mainImage.gameObject.activeInHierarchy)
             + " mainMenuImageEnabled=" + (mainImage != null && mainImage.enabled)
@@ -294,6 +423,9 @@ public sealed class StartupLogoStaticProbe : MonoBehaviour
                 + " customSpritePresent=" + (_customImage.sprite != null)
                 + " customSpriteWidth=" + (_customImage.sprite == null ? "0" : F(_customImage.sprite.rect.width))
                 + " customSpriteHeight=" + (_customImage.sprite == null ? "0" : F(_customImage.sprite.rect.height))
+                + " customSpriteName=" + (presentedSprite == null ? "none" : presentedSprite.name)
+                + " customSpriteInstanceId=" + (presentedSprite == null ? "0" : presentedSprite.GetInstanceID().ToString(CultureInfo.InvariantCulture))
+                + " customSpriteTextureName=" + (presentedSprite == null || presentedSprite.texture == null ? "none" : presentedSprite.texture.name)
                 + " customColorRgb=" + F(_customImage.color.r) + "," + F(_customImage.color.g) + "," + F(_customImage.color.b)
                 + " customImageAlpha=" + F(_customImage.color.a);
         }
@@ -304,7 +436,8 @@ public sealed class StartupLogoStaticProbe : MonoBehaviour
             _lastNativeAlpha = _nativePrompt.alpha;
             Emit(
                 "OPACITY_SAMPLE",
-                "landingNumber=" + _landingNumber + " pressAKeyCanvasGroupAlpha=" + F(_lastNativeAlpha)
+                "landingNumber=" + _landingNumber + " unityUnscaledTimeSeconds=" + F(Time.unscaledTime)
+                + " pressAKeyCanvasGroupAlpha=" + F(_lastNativeAlpha)
                 + " customImageAlpha=" + (_customImage == null ? "none" : F(_customImage.color.a)));
             if (_customImage != null)
             {

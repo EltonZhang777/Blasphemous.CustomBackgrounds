@@ -1,6 +1,7 @@
 # Startup Logo Test Mod observation extension
 
 - Status: Accepted for the working-tree revision dated 2026-12-24
+- Partially superseded for Animated scope, packaged assets, and probe events by [ADR-0004](0004-animated-startup-logo-extension.md); the #33 static decisions remain in force.
 - Date: 2026-12-24
 - Supersedes: only the deliberately empty companion, sole `STARTUP_READY` output, no-resources/no-business-API-calls, and two-DLL-only archive clauses of [ADR-0002: Companion Test Mod and Modding API 3.0.1 persistence](0002-test-mod-and-modding-api-3-persistence.md). All other decisions in that ADR remain in force.
 - Related: [ADR-0002: Startup Logo Page boundaries](0002-startup-logo-page-boundaries.md), parent issue #32, and static implementation ticket #33.
@@ -22,13 +23,13 @@ The maintainer-approved Startup Logo work in #32 and #33 needs observations of t
 
 ### Assets and archive
 
-- The package now contains the two plugin assemblies plus read-only Startup Logo verification assets under its own `data/Custom Backgrounds Test Mod/` directory. Assets are real encoded PNG files and their static declarations: fully transparent, letterboxed in each of the four fit modes, missing, non-PNG corrupt, bad-checksum, and structurally valid PNG rejected by the decoder.
+- At #33 delivery the package contained the two plugin assemblies plus read-only Startup Logo verification assets under its own `data/Custom Backgrounds Test Mod/` directory. Those real encoded PNG files and static declarations are fully transparent, letterboxed in each of the four fit modes, missing, non-PNG corrupt, bad-checksum, and structurally valid PNG rejected by the decoder. [ADR-0004](0004-animated-startup-logo-extension.md) records the later Animated fixtures in the same companion package; none are inputs to the main distributable.
 - Pure metadata cases (legacy-field warnings, duplicate ownership, and the accepted Animated contract) are not packaged as real-game media scenarios. They belong to deterministic tests and are not represented as runtime observations here. The companion likewise provides no controlled real-game valid-but-not-ready scenario: background PNG validation may begin during initialization or candidate registration, and the runtime accepts only completed work at the persistent pump's first `Update` after `Landing.Start` and before render. That race is not controlled with a delayed fixture, sleep, prefix hook, or production backdoor, so whether a particular valid asset finishes validation before that first `Update` is neither guaranteed nor observed here. Valid-but-not-ready readiness, one-shot fallback, and rejection of late completion are covered only by deterministic core rules in xUnit; actual runtime timing for that case remains unverified.
 - The companion archive remains a self-contained verification input built by its existing packaging target. Probe code and data stay outside the main distributable package and production build inputs.
 
 ### Scope and evidence
 
-- This extension serves #33's static Startup Logo path. It does not implement or claim verification of the Animated path reserved for #34. Animated declarations are validated by the core and diagnosed as unsupported by the static adapter.
+- This extension originally served #33's static Startup Logo path only; that was the state delivered for #33 and is not the current Animated behavior. [ADR-0004](0004-animated-startup-logo-extension.md) extends the same dedicated path and companion, and the adapter no longer diagnoses valid Animated declarations as unsupported. Neither ADR records actual game observations for the Animated path.
 - Manual runs must be named through the probe scenario tag and interpreted from the emitted Unity observations for that exact run. Local build success, archive creation, and passing unit tests are not real-game runtime evidence. No runtime observation is recorded by this ADR itself.
 
 ## Consequences

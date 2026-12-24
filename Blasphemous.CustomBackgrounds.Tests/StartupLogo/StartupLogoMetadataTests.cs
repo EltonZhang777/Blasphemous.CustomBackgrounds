@@ -200,7 +200,7 @@ public sealed class StartupLogoMetadataTests
     }
 
     [Fact]
-    public void ValidAnimatedContract_IsAcceptedButDelegateReportsUnsupportedWithoutMedia()
+    public void ValidAnimatedContract_IsAcceptedAndRequestsAnimatedPreparationWithoutDiagnostics()
     {
         StartupLogoCoordinator coordinator = new();
         coordinator.LoadSelection(StartupLogoSelection.FromConfiguration(" Spinner "));
@@ -214,12 +214,10 @@ public sealed class StartupLogoMetadataTests
         Assert.Equal(32, registration.Metadata.AnimationImportInfo.Height);
         Assert.Equal(0.1f, registration.Metadata.AnimationImportInfo.SecondsPerFrame);
         Assert.Null(registration.Metadata.SpriteImportInfo);
-        Assert.Equal(StartupLogoPreparationAction.None, decision.Action);
-        Assert.Null(decision.Metadata);
-        StartupLogoDiagnostic diagnostic = Assert.Single(coordinator.DrainDiagnostics());
-        Assert.Equal(StartupLogoDiagnosticCode.AnimatedNotSupported, diagnostic.Code);
-        Assert.Equal("Spinner", diagnostic.CandidateId);
-        Assert.Equal("author.mod", diagnostic.DeclaringModId);
+        Assert.Equal(StartupLogoPreparationAction.PrepareAnimated, decision.Action);
+        Assert.Same(registration.Metadata, decision.Metadata);
+        Assert.True(coordinator.IsPreparing);
+        Assert.Empty(coordinator.DrainDiagnostics());
     }
 
     [Theory]

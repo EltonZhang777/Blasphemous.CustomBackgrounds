@@ -5,9 +5,9 @@ using Blasphemous.ModdingAPI;
 namespace Blasphemous.CustomBackgrounds.TestMod;
 
 /// <summary>
-/// Registers real static verification assets through the public author API. Background completion timing is
-/// deliberately not controlled: valid-but-not-ready has no delayed fixture or production hook. Its readiness
-/// rules are deterministic xUnit coverage only; the companion does not claim to observe that timing case.
+/// Registers real static and Animated verification assets through the public author API. Background completion
+/// timing is deliberately not controlled: valid-but-not-ready has no delayed fixture or production hook. Its
+/// readiness rules are deterministic xUnit coverage only; the companion does not claim to observe that timing case.
 /// </summary>
 internal sealed class TestMod : BlasMod
 {
@@ -22,6 +22,11 @@ internal sealed class TestMod : BlasMod
         "static-corrupt.json",
         "static-bad-crc.json",
         "static-decoder-reject.json",
+        "animated-cycle.json",
+        "animated-corrupt.json",
+        "animated-incomplete.json",
+        "animated-zero-frames.json",
+        "animated-invalid-duration.json",
     };
 
     internal string ProbeScenario { get; } = ReadScenario();

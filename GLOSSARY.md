@@ -43,7 +43,11 @@ _Avoid_: Code copy, plugin series.
 The customized presentation of the native Landing press-any-key page, in which a custom background sits behind the page's unchanged text elements and native press-any-key behavior controls dismissal.
 _Avoid_: Splash screen, startup video.
 
+**Animated Startup Logo**:
+A Startup Logo Candidate backed by one fixed PNG spritesheet whose complete equal-sized frames are prepared atomically and loop by configured per-frame duration while the native Landing session is active. Its frame clock is independent of opacity and native fades; transparency tracks the actual native prompt, and only native input dismisses the page.
+_Avoid_: Startup video, animated splash screen, timer-driven logo.
+
 ## Implementation terminology
 
 **Test Mod**:
-The companion in-game `net35` plugin `Blasphemous.CustomBackgrounds.TestMod` (display name `Custom Backgrounds Test Mod`), version `0.1.0`. It is the read-only real-game observation seam: a `BlasMod` that logs `[Blasphemous.CustomBackgrounds.TestMod] STARTUP_READY`, registers Startup Logo probe declarations through the public mod API, and reports scenario-tagged observations of actual Unity state. It is packaged with the main plugin and its own verification assets, without adding probes or fixtures to the main package. It is distinct from `Blasphemous.CustomBackgrounds.Tests`, the `net48` xUnit host that owns deterministic policy tests. See [ADR-0003](docs/adr/0003-startup-logo-test-mod-extension.md), which supersedes the empty-probe description in [ADR-0002](docs/adr/0002-test-mod-and-modding-api-3-persistence.md).
+The companion in-game `net35` plugin `Blasphemous.CustomBackgrounds.TestMod` (display name `Custom Backgrounds Test Mod`), version `0.1.0`. It is the read-only real-game observation seam: a `BlasMod` that logs `[Blasphemous.CustomBackgrounds.TestMod] STARTUP_READY`, registers static and Animated Startup Logo probe declarations through the public mod API, and reports scenario-tagged observations of actual Unity state. It is packaged with the main plugin and its own verification assets, without adding probes or fixtures to the main package. It is distinct from `Blasphemous.CustomBackgrounds.Tests`, the `net48` xUnit host that owns deterministic policy tests. See [ADR-0003](docs/adr/0003-startup-logo-test-mod-extension.md), which supersedes the empty-probe description in [ADR-0002](docs/adr/0002-test-mod-and-modding-api-3-persistence.md), and [ADR-0004](docs/adr/0004-animated-startup-logo-extension.md) for the Animated extension and its fixtures.

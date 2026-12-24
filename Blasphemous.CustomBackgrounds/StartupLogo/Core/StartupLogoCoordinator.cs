@@ -57,13 +57,15 @@ public sealed class StartupLogoRegistrationResult
     public IList<StartupLogoDiagnostic> Diagnostics { get; }
 }
 
-/// <summary>The only media work the adapter may begin for the static release.</summary>
+/// <summary>The only media work the adapter may begin for the selected accepted candidate.</summary>
 public enum StartupLogoPreparationAction
 {
-    /// <summary>Do no media work: the selection is blank, unresolvable, malformed or Animated.</summary>
+    /// <summary>Do no media work: the selection is blank, unresolvable, malformed or was already decided.</summary>
     None,
     /// <summary>Prepare only the selected Static candidate from its declaring mod's data folder.</summary>
     PrepareStatic,
+    /// <summary>Prepare only the selected Animated candidate from its declaring mod's data folder.</summary>
+    PrepareAnimated,
 }
 
 /// <summary>Preparation instruction emitted at most once for the selected candidate.</summary>
@@ -75,10 +77,10 @@ public sealed class StartupLogoPreparationDecision
         Metadata = metadata;
     }
 
-    /// <summary>Whether the adapter should prepare a static PNG, or do no media work.</summary>
+    /// <summary>Which selected PNG preparation may begin, or None when no media work is permitted.</summary>
     public StartupLogoPreparationAction Action { get; }
 
-    /// <summary>The selected candidate when <see cref="Action"/> is PrepareStatic; otherwise null.</summary>
+    /// <summary>The selected candidate when <see cref="Action"/> requests preparation; otherwise null.</summary>
     public StartupLogoMetadata Metadata { get; }
 }
 
@@ -119,7 +121,7 @@ public sealed class StartupLogoPresentationDecision
     /// <summary>Initial custom opacity, derived from the native CanvasGroup.</summary>
     public float Opacity { get; }
 
-    /// <summary>Instructs the adapter to release any preallocated static media after a final native fallback.</summary>
+    /// <summary>Instructs the adapter to release any preallocated media after a final native fallback.</summary>
     public bool ShouldReleasePreparedMedia { get; }
 }
 
@@ -139,6 +141,22 @@ public sealed class StartupLogoOpacityDecision
     public float Opacity { get; }
 }
 
+/// <summary>Per-frame animation instruction derived solely from elapsed time; never from opacity or native state.</summary>
+public sealed class StartupLogoAnimationFrameDecision
+{
+    internal StartupLogoAnimationFrameDecision(bool shouldApply, int frameIndex)
+    {
+        ShouldApply = shouldApply;
+        FrameIndex = frameIndex;
+    }
+
+    /// <summary>False before activation, after a native fallback and after cleanup.</summary>
+    public bool ShouldApply { get; }
+
+    /// <summary>Zero-based sprite frame to display, or -1 when playback is not owned by an active presentation.</summary>
+    public int FrameIndex { get; }
+}
+
 /// <summary>Native Landing teardown instruction. Ownership is released at most once.</summary>
 public sealed class StartupLogoCleanupDecision
 {
@@ -148,7 +166,7 @@ public sealed class StartupLogoCleanupDecision
         ShouldRestoreNativeImages = restoreNativeImages;
     }
 
-    /// <summary>Whether the adapter should destroy its custom layer, generated sprite and owned texture.</summary>
+    /// <summary>Whether the adapter should destroy its custom layer, all owned frame sprites and the owned texture.</summary>
     public bool ShouldReleaseCustomObjects { get; }
 
     /// <summary>Whether the adapter should restore the two native Image enabled states if they survived.</summary>
@@ -157,8 +175,8 @@ public sealed class StartupLogoCleanupDecision
 
 /// <summary>
 /// Process-scoped startup logo policy. It owns registration identity, configuration interpretation, readiness,
-/// once-only presentation, fallback, fade mapping, cleanup and structured diagnostics. It never touches Unity,
-/// files, wall-clock time or logs.
+/// once-only presentation, fallback, fade mapping, frame timing, cleanup and structured diagnostics. Animation
+/// time is supplied by the adapter; nothing here observes alpha, native fades, Unity, files, or logs.
 /// </summary>
 public sealed class StartupLogoCoordinator
 {
@@ -191,21 +209,23 @@ public sealed class StartupLogoCoordinator
     private PreparationState _preparationState = PreparationState.NotStarted;
     private StartupLogoMetadata _selectedMetadata;
     private string _selectedModId;
-    private bool _staticMediaMayExist;
+    private bool _mediaMayExist;
+    private StartupLogoAnimationPlan _preparedAnimationPlan;
+    private StartupLogoAnimationPlayback _animationPlayback;
     private bool _firstLandingEvaluated;
     private bool _active;
     private bool _cleanupIssued;
     private bool _cleanupFailureReported;
 
     /// <summary>
-    /// True only while the selected static candidate may still become ready for the pending first Landing.
+    /// True only while the selected candidate may still become ready for the pending first Landing.
     /// Late worker results, failures after fallback and completions after cleanup observe false.
     /// </summary>
     public bool IsPreparing => _preparationState == PreparationState.Preparing && !_firstLandingEvaluated;
 
     /// <summary>
     /// True when preparation for the first Landing is still useful: background work is pending or a complete
-    /// static presentation is ready but has not yet been activated. The adapter defers the first presentation
+    /// presentation is ready but has not yet been activated. The adapter defers the first presentation
     /// decision only in this state. Failure, fallback, cleanup and the once-only decision all end it.
     /// </summary>
     public bool IsAwaitingFirstLanding
@@ -371,34 +391,55 @@ public sealed class StartupLogoCoordinator
 
         _selectedMetadata = selected.Metadata;
         _selectedModId = selected.DeclaringModId;
-        if (_selectedMetadata.SpriteType == StartupLogoSpriteType.Animated)
-        {
-            _preparationState = PreparationState.Failed;
-            Enqueue(new StartupLogoDiagnostic(
-                StartupLogoDiagnosticCode.AnimatedNotSupported,
-                StartupLogoDiagnosticSeverity.Error,
-                $"Startup logo '{_selectedMetadata.Name}' declared by '{Describe(_selectedModId)}' is a valid Animated candidate, but Animated startup logos are not supported in this static release. The native Landing presentation is kept without preparing its media.",
-                _selectedMetadata.Name,
-                _selectedModId));
-            return new StartupLogoPreparationDecision(StartupLogoPreparationAction.None, null);
-        }
-
         _preparationState = PreparationState.Preparing;
-        _staticMediaMayExist = true;
-        return new StartupLogoPreparationDecision(StartupLogoPreparationAction.PrepareStatic, _selectedMetadata);
+        _mediaMayExist = true;
+        StartupLogoPreparationAction action = _selectedMetadata.SpriteType == StartupLogoSpriteType.Animated
+            ? StartupLogoPreparationAction.PrepareAnimated
+            : StartupLogoPreparationAction.PrepareStatic;
+        return new StartupLogoPreparationDecision(action, _selectedMetadata);
     }
 
     /// <summary>
-    /// Latches readiness after the adapter completely decoded and validated the selected static PNG.
+    /// Latches readiness after the adapter completely decoded and validated the selected Static PNG.
+    /// Animated candidates require the overload carrying their complete frame plan.
     /// </summary>
     public bool ReportPreparationSucceeded()
+    {
+        return ReportPreparationSucceeded(null);
+    }
+
+    /// <summary>
+    /// Latches readiness after the adapter decoded and validated the selected sheet, created every configured
+    /// frame as a Unity Sprite, and accepted all frames in <paramref name="animationPlan"/>. A missing or
+    /// mismatched Animated plan is refused and leaves preparation pending rather than partially ready.
+    /// </summary>
+    public bool ReportPreparationSucceeded(StartupLogoAnimationPlan animationPlan)
     {
         if (_preparationState != PreparationState.Preparing || _firstLandingEvaluated)
         {
             return false;
         }
 
+        bool animated = _selectedMetadata != null && _selectedMetadata.SpriteType == StartupLogoSpriteType.Animated;
+        if (animated)
+        {
+            StartupLogoAnimationImport import = _selectedMetadata.AnimationImportInfo;
+            if (animationPlan == null
+                || import == null
+                || animationPlan.FrameWidth != import.Width
+                || animationPlan.FrameHeight != import.Height
+                || animationPlan.SecondsPerFrame != import.SecondsPerFrame)
+            {
+                return false;
+            }
+        }
+        else if (animationPlan != null)
+        {
+            return false;
+        }
+
         _preparationState = PreparationState.Ready;
+        _preparedAnimationPlan = animationPlan;
         return true;
     }
 
@@ -413,7 +454,8 @@ public sealed class StartupLogoCoordinator
         }
 
         _preparationState = PreparationState.Failed;
-        _staticMediaMayExist = false;
+        _mediaMayExist = false;
+        ClearAnimationState();
         string detail = string.IsNullOrEmpty(reason) ? "media preparation failed" : reason;
         Enqueue(new StartupLogoDiagnostic(
             StartupLogoDiagnosticCode.PreparationFailed,
@@ -451,7 +493,7 @@ public sealed class StartupLogoCoordinator
         {
             StartupLogoPreparationDecision late = BeginPreparation();
             _firstLandingEvaluated = true;
-            if (late.Action == StartupLogoPreparationAction.PrepareStatic)
+            if (late.Action != StartupLogoPreparationAction.None)
             {
                 _preparationState = PreparationState.Failed;
                 Enqueue(new StartupLogoDiagnostic(
@@ -477,7 +519,7 @@ public sealed class StartupLogoCoordinator
                 $"Startup logo '{_selectedMetadata.Name}' was still being prepared when the first native Landing was presented. The complete native page is kept and any late completion is ignored.",
                 _selectedMetadata.Name,
                 _selectedModId));
-            return NativeFallback(_staticMediaMayExist);
+            return NativeFallback(_mediaMayExist);
         }
 
         if (_preparationState != PreparationState.Ready)
@@ -508,7 +550,12 @@ public sealed class StartupLogoCoordinator
         }
 
         _active = true;
-        _staticMediaMayExist = false;
+        _mediaMayExist = false;
+        if (_selectedMetadata.SpriteType == StartupLogoSpriteType.Animated)
+        {
+            _animationPlayback = new StartupLogoAnimationPlayback(_preparedAnimationPlan);
+        }
+
         return new StartupLogoPresentationDecision(
             true,
             _selectedMetadata,
@@ -530,6 +577,25 @@ public sealed class StartupLogoCoordinator
     }
 
     /// <summary>
+    /// Advances the active Animated presentation by an adapter-supplied elapsed duration in seconds.
+    /// Only an active presentation with a complete playback clock participates. Alpha, native fade state,
+    /// focus, input and wall-clock time are never inputs to this policy; only native teardown or an
+    /// activation failure ends playback.
+    /// </summary>
+    public StartupLogoAnimationFrameDecision UpdateAnimation(float elapsedSeconds)
+    {
+        if (!_active || _animationPlayback == null)
+        {
+            return new StartupLogoAnimationFrameDecision(false, -1);
+        }
+
+        int frameIndex = _animationPlayback.Advance(elapsedSeconds);
+        return frameIndex < 0
+            ? new StartupLogoAnimationFrameDecision(false, -1)
+            : new StartupLogoAnimationFrameDecision(true, frameIndex);
+    }
+
+    /// <summary>
     /// Reports that the adapter could not construct or attach the custom presentation after readiness.
     /// The first-Landing decision remains native and no later retry is allowed.
     /// </summary>
@@ -541,7 +607,8 @@ public sealed class StartupLogoCoordinator
         }
 
         _active = false;
-        _staticMediaMayExist = false;
+        _mediaMayExist = false;
+        ClearAnimationState();
         string detail = string.IsNullOrEmpty(reason) ? "the custom presentation could not be constructed" : reason;
         Enqueue(new StartupLogoDiagnostic(
             StartupLogoDiagnosticCode.ActivationFailed,
@@ -564,10 +631,11 @@ public sealed class StartupLogoCoordinator
 
         _cleanupIssued = true;
         bool wasActive = _active;
-        bool releaseUnusedPreparedMedia = _staticMediaMayExist;
+        bool releaseUnusedPreparedMedia = _mediaMayExist;
         _preparationState = PreparationState.Failed;
         _active = false;
-        _staticMediaMayExist = false;
+        _mediaMayExist = false;
+        ClearAnimationState();
         // Teardown ends this attempt. Nothing prepared for it may be activated by a later Landing.
         _firstLandingEvaluated = true;
         return new StartupLogoCleanupDecision(wasActive || releaseUnusedPreparedMedia, wasActive);
@@ -609,10 +677,22 @@ public sealed class StartupLogoCoordinator
         _active = false;
         if (releasePreparedMedia)
         {
-            _staticMediaMayExist = false;
+            _mediaMayExist = false;
+            ClearAnimationState();
         }
 
         return new StartupLogoPresentationDecision(false, null, 0f, releasePreparedMedia);
+    }
+
+    private void ClearAnimationState()
+    {
+        if (_animationPlayback != null)
+        {
+            _animationPlayback.Stop();
+            _animationPlayback = null;
+        }
+
+        _preparedAnimationPlan = null;
     }
 
     private static float ClampOpacity(float value)

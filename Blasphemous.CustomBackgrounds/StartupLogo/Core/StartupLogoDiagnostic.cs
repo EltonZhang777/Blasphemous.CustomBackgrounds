@@ -17,7 +17,7 @@ public enum StartupLogoDiagnosticCode
     MissingOrUnsupportedFitType,
     /// <summary>The static import object was absent or violated the shared import conventions.</summary>
     InvalidSpriteImportInfo,
-    /// <summary>The animation import object was absent or invalid for the reserved Animated contract.</summary>
+    /// <summary>The animation import object was absent or invalid for the Animated contract.</summary>
     InvalidAnimationImportInfo,
     /// <summary>A known legacy menu property was present and ignored by the startup page.</summary>
     LegacyMenuFieldIgnored,
@@ -27,7 +27,7 @@ public enum StartupLogoDiagnosticCode
     MalformedConfiguration,
     /// <summary>A nonblank player selection did not match an accepted candidate.</summary>
     SelectionUnresolved,
-    /// <summary>A valid Animated candidate was selected, but this static release cannot prepare it.</summary>
+    /// <summary>Legacy code retained for API compatibility; supported Animated candidates no longer emit it.</summary>
     AnimatedNotSupported,
     /// <summary>The selected candidate's media could not be completely decoded and validated.</summary>
     PreparationFailed,

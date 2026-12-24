@@ -1,0 +1,12 @@
+{
+    "name": "probe-animated-corrupt",
+    "fileName": "corrupt.png",
+    "spriteType": "Animated",
+    "fitType": "KeepRatioFitScreen",
+    "spriteImportInfo": {},
+    "animationImportInfo": {
+        "Width": 16,
+        "Height": 16,
+        "SecondsPerFrame": 0.25
+    }
+}

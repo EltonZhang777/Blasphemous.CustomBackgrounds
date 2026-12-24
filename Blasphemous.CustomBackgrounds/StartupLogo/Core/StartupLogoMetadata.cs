@@ -7,7 +7,7 @@ public enum StartupLogoSpriteType
 {
     /// <summary>One complete still image.</summary>
     Static,
-    /// <summary>A fixed spritesheet; its contract is validated and the static release reports it unsupported when selected.</summary>
+    /// <summary>A fixed spritesheet partitioned into equal frames and looped while the native Landing remains.</summary>
     Animated,
 }
 
@@ -53,7 +53,7 @@ public sealed class StartupLogoMetadata
     /// <summary>Data-file name relative to the declaring mod's data folder.</summary>
     public string FileName { get; }
 
-    /// <summary>The validated sprite mode. The static release rejects selected Animated candidates at preparation.</summary>
+    /// <summary>The validated sprite mode. Static uses one sprite; Animated uses every complete spritesheet frame.</summary>
     public StartupLogoSpriteType SpriteType { get; }
 
     /// <summary>The validated fitting rule.</summary>
@@ -93,7 +93,9 @@ public sealed class StartupLogoSpriteImport
 }
 
 /// <summary>
-/// Validated animation import settings. Validation happens at registration even while Animated is not yet supported.
+/// Validated animation import settings for an Animated startup logo: positive integer frame dimensions and a
+/// positive finite per-frame duration. Registration validates these values; readiness additionally requires
+/// a fixed spritesheet that tiles completely into the frames and successful preparation of every frame.
 /// </summary>
 public sealed class StartupLogoAnimationImport
 {
