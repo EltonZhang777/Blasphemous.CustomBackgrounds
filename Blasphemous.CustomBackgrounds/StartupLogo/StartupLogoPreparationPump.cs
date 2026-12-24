@@ -5,8 +5,9 @@ namespace Blasphemous.CustomBackgrounds.StartupLogo;
 /// <summary>
 /// Persistent lightweight main-thread dispatcher. It performs no policy of its own. Each frame the runtime
 /// observes the native Landing and prompt alpha while active, including the transition after native
-/// deactivation when the owned custom layer itself no longer receives Unity Update calls. It also checks
-/// coordinator readiness before decoding a completed background validation on this thread.
+/// deactivation when the owned custom layer itself no longer receives Unity Update calls, and advances an
+/// already activated Animated presentation. It never admits background results or creates textures/sprites;
+/// media admission happens before the native Landing.Start body, never from Update.
 /// </summary>
 internal sealed class StartupLogoPreparationPump : MonoBehaviour
 {

@@ -18,6 +18,7 @@ internal sealed class StartupLogoRuntime
     internal static readonly StartupLogoRuntime Instance = new();
 
     private readonly StartupLogoCoordinator _coordinator = new();
+    private readonly StartupLogoMainThreadAdmission _mainThreadAdmission = new();
     private readonly Dictionary<string, BlasMod> _declaringMods = new(StringComparer.Ordinal);
     private CustomBackgrounds _owner;
     private Texture2D _ownedTexture;
@@ -29,12 +30,11 @@ internal sealed class StartupLogoRuntime
     private bool _preparationReported;
     private StartupLogoMediaPreparation _preparation;
     private StartupLogoMetadata _preparingMetadata;
+    private StartupLogoPreparationAction _preparationAction;
     private StartupLogoPreparationPump _pump;
-    private bool _firstLandingObserved;
-    private bool _pendingFirstLanding;
-    private Landing _pendingLanding;
-    private NativeLandingView _pendingNativeView;
-    private string _pendingNativeFailureReason;
+    private bool _firstLandingStartObserved;
+    private bool _landingStartInProgress;
+    private bool _skipInitialAnimationAdvance;
 
     private StartupLogoRuntime()
     {
@@ -121,82 +121,156 @@ internal sealed class StartupLogoRuntime
         if (decision.Action == StartupLogoPreparationAction.PrepareStatic
             || decision.Action == StartupLogoPreparationAction.PrepareAnimated)
         {
+            _preparationAction = decision.Action;
             StartMediaPreparation(decision.Metadata);
         }
 
         PublishDiagnostics();
     }
 
-    internal void HandleLandingStarted(Landing landing)
+    /// <summary>
+    /// Harmony prefix for Landing.Start. Before the original native body runs, consumes at most one already
+    /// completed background result without waiting, then performs the sole admitted Unity decode and Sprite
+    /// creation on the main thread. The admission closes here even when nothing is ready, so postfix and Update
+    /// can never decode, create resources, or change a fallback into a late custom presentation.
+    /// </summary>
+    internal void HandleLandingStarting()
     {
         try
         {
-            if (_firstLandingObserved)
+            if (_firstLandingStartObserved)
             {
                 return;
             }
 
-            _firstLandingObserved = true;
-            PrepareSelectedCandidate();
-
-            NativeLandingView nativeView;
-            string unsafeReason;
-            bool usable = NativeLandingView.TryCapture(landing, out nativeView, out unsafeReason);
-            if (_coordinator.IsAwaitingFirstLanding)
-            {
-                // Start only observes native state and arms the first presentation boundary. The
-                // persistent pump checks already completed work without blocking, then decides once
-                // in its first Update, which Unity runs before rendering the landing frame.
-                _pendingFirstLanding = true;
-                _pendingLanding = landing;
-                _pendingNativeView = nativeView;
-                _pendingNativeFailureReason = unsafeReason;
-                EnsurePreparationPump();
-                return;
-            }
-
-            PresentFirstLanding(nativeView, usable, unsafeReason);
+            _firstLandingStartObserved = true;
+            _landingStartInProgress = true;
+            AdmitCompletedPreparationBeforeNativeStart();
+            PublishDiagnostics();
         }
         catch (Exception exception)
         {
+            _landingStartInProgress = false;
             FailClosed(exception);
         }
     }
 
-    private void CompletePendingFirstLanding()
+    /// <summary>
+    /// Harmony postfix for Landing.Start. Only captures and evaluates the already constructed resources against
+    /// the native hierarchy after its original body. It never waits for background work and never decodes or
+    /// creates a texture or sprite; an unready attempt was already cancelled by the prefix.
+    /// </summary>
+    internal void HandleLandingStarted(Landing landing)
     {
-        if (!_pendingFirstLanding)
-        {
-            return;
-        }
-
-        Landing landing = _pendingLanding;
-        NativeLandingView nativeView = _pendingNativeView;
-        string unsafeReason = _pendingNativeFailureReason;
-        ClearPendingFirstLanding();
-        bool usable = nativeView != null
-            && landing != null
-            && landing.isActiveAndEnabled
-            && nativeView.PromptGroup != null;
-        if (!usable && string.IsNullOrEmpty(unsafeReason))
-        {
-            unsafeReason = "the native Landing was no longer active at the first Update presentation boundary";
-        }
-
         try
         {
+            if (!_landingStartInProgress)
+            {
+                return;
+            }
+
+            _landingStartInProgress = false;
+            NativeLandingView nativeView;
+            string unsafeReason;
+            bool usable = NativeLandingView.TryCapture(landing, out nativeView, out unsafeReason);
             PresentFirstLanding(nativeView, usable, unsafeReason);
         }
         catch (Exception exception)
         {
+            _landingStartInProgress = false;
             FailClosed(exception);
+        }
+    }
+
+    /// <summary>
+    /// Main-thread media admission at the one boundary that precedes the native landing. The worker does all
+    /// file I/O and structural validation off-thread. TryTake is a nonblocking handoff: no completed validated
+    /// read means no decode. The one-way admission is consumed before any Unity work starts, and finished
+    /// resources become Ready only after the complete Static sprite or Animated frame set exists.
+    /// </summary>
+    private void AdmitCompletedPreparationBeforeNativeStart()
+    {
+        if (!_coordinator.IsPreparing)
+        {
+            _mainThreadAdmission.CloseBeforeLandingStart();
+            return;
+        }
+
+        StartupLogoMediaPreparation pending = _preparation;
+        StartupLogoMediaLoadResult result = null;
+        bool completed = pending != null && pending.TryTake(out result);
+        bool validatedReadAvailable = completed && result != null && result.Succeeded;
+        StartupLogoMainThreadWork work = _mainThreadAdmission.AdmitBeforeLandingStart(
+            _preparationAction,
+            validatedReadAvailable);
+        if (work == StartupLogoMainThreadWork.None)
+        {
+            CancelPreparation();
+            if (completed && _coordinator.IsPreparing)
+            {
+                _coordinator.ReportPreparationFailed(validatedReadAvailable
+                    ? "the completed startup logo media did not match the admitted preparation action"
+                    : result == null
+                        ? "the selected startup logo media completed without a validated result"
+                        : result.FailureReason);
+            }
+
+            return;
+        }
+
+        StartupLogoMetadata metadata = _preparingMetadata;
+        _preparation = null;
+        _preparingMetadata = null;
+        _preparationAction = StartupLogoPreparationAction.None;
+        string failureReason = null;
+        bool decoded = false;
+        if (metadata == null)
+        {
+            failureReason = "the prepared candidate metadata was unavailable";
+        }
+        else if (work == StartupLogoMainThreadWork.DecodeAnimated)
+        {
+            if (metadata.SpriteType != StartupLogoSpriteType.Animated)
+            {
+                failureReason = "the admitted Animated decode did not match the prepared candidate type";
+            }
+            else if (result.AnimationPlan == null)
+            {
+                failureReason = "the prepared Animated spritesheet had no complete frame plan";
+            }
+            else
+            {
+                decoded = DecodeAnimated(metadata, result.Bytes, result.Header, result.AnimationPlan, out failureReason);
+                if (decoded && !_coordinator.ReportPreparationSucceeded(result.AnimationPlan))
+                {
+                    failureReason = "the prepared Animated frame plan did not match the selected candidate";
+                }
+            }
+        }
+        else if (metadata.SpriteType != StartupLogoSpriteType.Static)
+        {
+            failureReason = "the admitted Static decode did not match the prepared candidate type";
+        }
+        else
+        {
+            decoded = DecodeStatic(metadata, result.Bytes, result.Header, out failureReason);
+            if (decoded && !_coordinator.ReportPreparationSucceeded())
+            {
+                failureReason = "the prepared Static sprite could not be latched as ready";
+            }
+        }
+
+        if (!decoded || !string.IsNullOrEmpty(failureReason))
+        {
+            _coordinator.ReportPreparationFailed(failureReason);
+            ReleaseMedia();
         }
     }
 
     private void PresentFirstLanding(NativeLandingView nativeView, bool usable, string unsafeReason)
     {
-        // On the deferred path this observes the actual CanvasGroup alpha at the first Update boundary,
-        // independently of whether Landing.Update has already run in this frame.
+        // The native body has now run. Ready means its complete owned Static sprite or Animated frame set
+        // was already created before that body began; this observes the actual CanvasGroup alpha for activation.
         StartupLogoNativeObservation observation = new()
         {
             IsUsable = usable,
@@ -229,14 +303,6 @@ internal sealed class StartupLogoRuntime
         PublishDiagnostics();
     }
 
-    private void ClearPendingFirstLanding()
-    {
-        _pendingFirstLanding = false;
-        _pendingLanding = null;
-        _pendingNativeView = null;
-        _pendingNativeFailureReason = null;
-    }
-
     internal void OnSessionUpdate(
         StartupLogoSession session,
         Landing nativeLanding,
@@ -260,6 +326,15 @@ internal sealed class StartupLogoRuntime
             Color color = image.color;
             color.a = opacity.Opacity;
             image.color = color;
+        }
+
+        // Frame zero is already assigned before Landing.Start returns. Consume the first pump observation
+        // of this new session without advancing the clock: that observation belongs to the activation frame,
+        // which previously displayed frame zero and began advancing elapsed time only on later frames.
+        if (_skipInitialAnimationAdvance)
+        {
+            _skipInitialAnimationAdvance = false;
+            return;
         }
 
         // Animation time is independent of the native fade. It is advanced every visible frame, including
@@ -291,6 +366,9 @@ internal sealed class StartupLogoRuntime
     /// <summary>Releases custom ownership when the plugin is disposed; never touches plugin-shared native state.</summary>
     internal void Dispose()
     {
+        _mainThreadAdmission.CloseBeforeLandingStart();
+        _firstLandingStartObserved = true;
+        _landingStartInProgress = false;
         try
         {
             if (_session != null)
@@ -299,7 +377,6 @@ internal sealed class StartupLogoRuntime
             }
             else
             {
-                ClearPendingFirstLanding();
                 _coordinator.NotifyNativeLandingUnloading();
                 ReleaseMedia();
                 _nativeView = null;
@@ -398,9 +475,9 @@ internal sealed class StartupLogoRuntime
     }
 
     /// <summary>
-    /// Persistent main-thread frame pump for native lifetime/opacity observation and preparation completion.
-    /// On the first Update after Landing.Start it accepts only already completed work, then makes the
-    /// once-only first-presentation decision before Unity renders that frame.
+    /// Persistent main-thread observation pump for an already activated presentation. It follows the real
+    /// native alpha and advances existing Animated frames. It never waits for preparation, consumes worker
+    /// results, decodes PNGs, or creates sprites; those decisions ended before the native Landing.Start body.
     /// </summary>
     internal void PumpFrame()
     {
@@ -409,104 +486,15 @@ internal sealed class StartupLogoRuntime
         {
             session.ObserveFrame();
         }
-
-        PumpPreparation();
-        CompletePendingFirstLanding();
-    }
-
-    /// <summary>
-    /// Main-thread pump. Only a completed background validation is considered, and only while the pure
-    /// coordinator still reports Preparing. A final native fallback or teardown cancels the attempt; late
-    /// worker results are then ignored without decoding, becoming ready or replacing the native page.
-    /// </summary>
-    internal void PumpPreparation()
-    {
-        StartupLogoMediaPreparation pending = _preparation;
-        if (pending == null)
-        {
-            return;
-        }
-
-        try
-        {
-            if (!_coordinator.IsPreparing)
-            {
-                CancelPreparation();
-                return;
-            }
-
-            StartupLogoMediaLoadResult result;
-            if (!pending.TryTake(out result))
-            {
-                return;
-            }
-
-            StartupLogoMetadata metadata = _preparingMetadata;
-            _preparation = null;
-            _preparingMetadata = null;
-            if (!_coordinator.IsPreparing)
-            {
-                return;
-            }
-
-            if (!result.Succeeded)
-            {
-                _coordinator.ReportPreparationFailed(result.FailureReason);
-            }
-            else
-            {
-                string failureReason = null;
-                bool decoded = false;
-                if (metadata == null)
-                {
-                    failureReason = "the prepared candidate metadata was unavailable";
-                }
-                else if (metadata.SpriteType == StartupLogoSpriteType.Animated)
-                {
-                    if (result.AnimationPlan == null)
-                    {
-                        failureReason = "the prepared Animated spritesheet had no complete frame plan";
-                    }
-                    else
-                    {
-                        decoded = DecodeAnimated(metadata, result.Bytes, result.Header, result.AnimationPlan, out failureReason);
-                        if (decoded && !_coordinator.ReportPreparationSucceeded(result.AnimationPlan))
-                        {
-                            failureReason = "the prepared Animated frame plan did not match the selected candidate";
-                        }
-                    }
-                }
-                else
-                {
-                    decoded = DecodeStatic(metadata, result.Bytes, result.Header, out failureReason);
-                    if (decoded && !_coordinator.ReportPreparationSucceeded())
-                    {
-                        failureReason = "the prepared Static sprite could not be latched as ready";
-                    }
-                }
-
-                if (!decoded || !string.IsNullOrEmpty(failureReason))
-                {
-                    _coordinator.ReportPreparationFailed(failureReason);
-                    ReleaseMedia();
-                }
-            }
-        }
-        catch (Exception exception)
-        {
-            CancelPreparation();
-            _coordinator.ReportPreparationFailed("the selected startup logo media could not be prepared: " + Describe(exception));
-            ReleaseMedia();
-        }
-
-        PublishDiagnostics();
     }
 
     private void CancelPreparation()
     {
+        _mainThreadAdmission.CloseBeforeLandingStart();
         StartupLogoMediaPreparation pending = _preparation;
         _preparation = null;
         _preparingMetadata = null;
+        _preparationAction = StartupLogoPreparationAction.None;
         if (pending != null)
         {
             pending.Cancel();
@@ -769,6 +757,7 @@ internal sealed class StartupLogoRuntime
         image.color = new Color(1f, 1f, 1f, decision.Opacity);
         StartupLogoSession session = layer.AddComponent<StartupLogoSession>();
         _session = session;
+        _skipInitialAnimationAdvance = true;
         session.Configure(this, nativeView.NativeLanding, nativeView.PromptGroup, image);
         nativeView.HidePromptGraphics();
     }
@@ -790,6 +779,7 @@ internal sealed class StartupLogoRuntime
         DestroyCustomLayer();
         ReleaseMedia();
         _session = null;
+        _skipInitialAnimationAdvance = false;
         _nativeView = null;
     }
 
@@ -800,7 +790,6 @@ internal sealed class StartupLogoRuntime
             return;
         }
 
-        ClearPendingFirstLanding();
         try
         {
             StartupLogoCleanupDecision decision = _coordinator.NotifyNativeLandingUnloading();
@@ -828,6 +817,7 @@ internal sealed class StartupLogoRuntime
 
             ReleaseMedia();
             _session = null;
+            _skipInitialAnimationAdvance = false;
             _nativeView = null;
         }
         catch (Exception exception)
@@ -915,7 +905,8 @@ internal sealed class StartupLogoRuntime
 
     private void FailClosed(Exception exception)
     {
-        ClearPendingFirstLanding();
+        _mainThreadAdmission.CloseBeforeLandingStart();
+        CancelPreparation();
         _coordinator.ReportPreparationFailed(Describe(exception));
         StartupLogoNativeObservation observation = new()
         {
