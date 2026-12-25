@@ -1,4 +1,5 @@
 using Blasphemous.CustomBackgrounds.Components.Backgrounds;
+using Blasphemous.CustomBackgrounds.MainMenu;
 using Framework.Managers;
 using Gameplay.UI;
 using Gameplay.UI.Others.MenuLogic;
@@ -33,19 +34,11 @@ internal static class PatchController
             throw new ArgumentNullException(nameof(menu));
         }
 
-        SetMainMenuChildActive(menu.transform, "StaticBackground", active);
-        SetMainMenuChildActive(menu.transform, "AnimatedBackgroundRoot", active);
-    }
-
-    private static void SetMainMenuChildActive(Transform menu, string childName, bool active)
-    {
-        Transform child = menu.Find(childName);
-        if (child == null)
-        {
-            throw new InvalidOperationException($"The native main menu is missing its '{childName}' child.");
-        }
-
-        child.gameObject.SetActive(active);
+        MainMenuNativeHierarchy.SetBackgroundLayersActive(
+            menu.transform,
+            (parent, childName) => parent.Find(childName),
+            (layer, isActive) => layer.gameObject.SetActive(isActive),
+            active);
     }
 
     /// <summary>
