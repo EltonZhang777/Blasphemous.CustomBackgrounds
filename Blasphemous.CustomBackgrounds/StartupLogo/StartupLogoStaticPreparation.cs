@@ -1,11 +1,10 @@
 using Blasphemous.CustomBackgrounds.StartupLogo.Core;
 using System;
 using System.IO;
-using System.Threading;
 
 namespace Blasphemous.CustomBackgrounds.StartupLogo;
 
-/// <summary>Completed background validation result. Bytes exist only for a structurally valid PNG within budget.</summary>
+/// <summary>Completed media validation result. Bytes exist only for a structurally valid PNG within budget.</summary>
 internal sealed class StartupLogoMediaLoadResult
 {
     internal StartupLogoMediaLoadResult(
@@ -32,68 +31,47 @@ internal sealed class StartupLogoMediaLoadResult
 }
 
 /// <summary>
-/// One bounded background read plus pure PNG and Animated geometry validation for the selected candidate.
-/// This worker never touches Unity objects. Its result crosses to the main thread through the lock, and
-/// cancellation discards any retained bytes. The background thread never keeps the process alive.
+/// One bounded read plus pure PNG and Animated geometry validation for the selected candidate. Preparation
+/// finishes inline on the main thread before its owner is armed for the first Landing admission. It never
+/// touches Unity objects, so texture decoding and Sprite creation remain exclusive to that admission.
+/// Cancellation discards any retained bytes.
 /// </summary>
 internal sealed class StartupLogoMediaPreparation
 {
     internal const long MaximumEncodedBytes = 64L * 1024 * 1024;
 
     private readonly object _gate = new();
-    private readonly StartupLogoAnimationImport _animationImport;
-    private byte[] _bytes;
-    private PngHeader _header;
-    private StartupLogoAnimationPlan _animationPlan;
-    private string _failureReason;
-    private bool _completed;
-    private bool _cancelled;
+    private StartupLogoMediaLoadResult _result;
 
     internal StartupLogoMediaPreparation(string fullPath, StartupLogoAnimationImport animationImport)
     {
-        _animationImport = animationImport;
-        Thread worker = new(() => Run(fullPath));
-        worker.IsBackground = true;
-        worker.Name = "StartupLogoMediaPreparation";
-        worker.Start();
+        _result = Prepare(fullPath, animationImport);
     }
 
-    /// <summary>Takes either a validated byte sequence awaiting main-thread decode or a worker failure.</summary>
+    /// <summary>
+    /// Takes either a validated byte sequence awaiting main-thread decode or a preparation failure. Since
+    /// preparation finishes before construction returns, the first take after construction always succeeds.
+    /// </summary>
     internal bool TryTake(out StartupLogoMediaLoadResult result)
     {
         lock (_gate)
         {
-            if (_cancelled || !_completed)
-            {
-                result = null;
-                return false;
-            }
-
-            result = new StartupLogoMediaLoadResult(_bytes, _header, _animationPlan, _failureReason);
-            _bytes = null;
-            _header = null;
-            _animationPlan = null;
-            _failureReason = null;
-            _completed = false;
-            return true;
+            result = _result;
+            _result = null;
+            return result != null;
         }
     }
 
-    /// <summary>Ends this attempt without waiting for the background thread. Late completion is discarded.</summary>
+    /// <summary>Ends this attempt and discards any retained bytes and failure result.</summary>
     internal void Cancel()
     {
         lock (_gate)
         {
-            _cancelled = true;
-            _completed = false;
-            _bytes = null;
-            _header = null;
-            _animationPlan = null;
-            _failureReason = null;
+            _result = null;
         }
     }
 
-    private void Run(string fullPath)
+    private static StartupLogoMediaLoadResult Prepare(string fullPath, StartupLogoAnimationImport animationImport)
     {
         byte[] loaded = null;
         PngHeader header = null;
@@ -108,11 +86,11 @@ internal sealed class StartupLogoMediaPreparation
                     loaded = null;
                     header = null;
                 }
-                else if (_animationImport != null
+                else if (animationImport != null
                     && !StartupLogoAnimationPlan.TryCreate(
                         header.Width,
                         header.Height,
-                        _animationImport,
+                        animationImport,
                         out plan,
                         out failureReason))
                 {
@@ -127,22 +105,10 @@ internal sealed class StartupLogoMediaPreparation
             loaded = null;
             header = null;
             plan = null;
-            failureReason = "the selected PNG file could not be prepared in the background: " + Describe(exception);
+            failureReason = "the selected PNG file could not be prepared: " + Describe(exception);
         }
 
-        lock (_gate)
-        {
-            if (_cancelled)
-            {
-                return;
-            }
-
-            _bytes = loaded;
-            _header = header;
-            _animationPlan = plan;
-            _failureReason = failureReason;
-            _completed = true;
-        }
+        return new StartupLogoMediaLoadResult(loaded, header, plan, failureReason);
     }
 
     private static bool ReadBounded(string fullPath, out byte[] bytes, out string failureReason)

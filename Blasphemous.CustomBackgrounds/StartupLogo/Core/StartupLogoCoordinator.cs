@@ -219,14 +219,14 @@ public sealed class StartupLogoCoordinator
 
     /// <summary>
     /// True only while preparation is pending and the first Landing decision has not been latched.
-    /// Late worker results, failures after fallback and completions after cleanup observe false. The Unity
-    /// adapter admits a completed worker result only before the native Landing.Start body; this state alone
+    /// Late results, failures after fallback and completions after cleanup observe false. The Unity
+    /// adapter admits a completed preparation result only before the native Landing.Start body; this state alone
     /// does not permit main-thread decoding.
     /// </summary>
     public bool IsPreparing => _preparationState == PreparationState.Preparing && !_firstLandingEvaluated;
 
     /// <summary>
-    /// True when background work is pending or a complete presentation is ready but the once-only first
+    /// True when preparation is pending or a complete presentation is ready but the once-only first
     /// decision has not yet been latched. Failure, fallback, cleanup and that decision all end it. This is a
     /// read-only status; the Unity adapter does not defer its presentation boundary or decode in Update.
     /// </summary>
@@ -246,7 +246,7 @@ public sealed class StartupLogoCoordinator
 
     /// <summary>
     /// True when the loaded, non-blank selection already names an accepted candidate. The adapter uses
-    /// this read-only fact to start background preparation during registration without waiting for
+    /// this read-only fact to prepare the selected candidate during registration without waiting for
     /// unrelated mods to register or for the late post-initialization callback.
     /// </summary>
     public bool IsSelectedCandidateRegistered

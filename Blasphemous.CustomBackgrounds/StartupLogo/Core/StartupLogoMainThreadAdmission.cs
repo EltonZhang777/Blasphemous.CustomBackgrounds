@@ -27,13 +27,13 @@ internal sealed class StartupLogoMainThreadAdmission
     internal bool WasDecodeAdmitted => _decodeAdmitted;
 
     /// <summary>
-    /// Consumes the one opportunity before the original native Landing.Start body. A validated worker result
-    /// must already be available to the main thread without waiting; its bytes are not yet Unity resources.
+    /// Consumes the one opportunity before the original native Landing.Start body. A validated preparation
+    /// result must already be available to the main thread without waiting; its bytes are not Unity resources.
     /// The returned work describes what may be decoded and created synchronously before returning to native.
     /// </summary>
     internal StartupLogoMainThreadWork AdmitBeforeLandingStart(
         StartupLogoPreparationAction preparationAction,
-        bool completedValidatedReadAvailable)
+        bool validatedReadAvailable)
     {
         if (_boundaryClosed)
         {
@@ -41,7 +41,7 @@ internal sealed class StartupLogoMainThreadAdmission
         }
 
         _boundaryClosed = true;
-        if (_decodeAdmitted || !completedValidatedReadAvailable)
+        if (_decodeAdmitted || !validatedReadAvailable)
         {
             return StartupLogoMainThreadWork.None;
         }

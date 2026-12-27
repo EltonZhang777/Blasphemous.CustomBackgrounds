@@ -105,9 +105,9 @@ internal sealed class StartupLogoRuntime
     }
 
     /// <summary>
-    /// Starts one-time background preparation as soon as registrations are available. This method only
-    /// resolves a path and starts one worker for that selected candidate; file reads, CRC checks and Unity
-    /// decoding never happen here.
+    /// Prepares the selected candidate once, as soon as registrations are available. This method resolves
+    /// the path and performs the bounded read and pure PNG/Animated validation inline for that candidate.
+    /// It never touches Unity textures or sprites; those remain exclusive to the first Landing.Start prefix.
     /// </summary>
     internal void PrepareSelectedCandidate()
     {
@@ -129,8 +129,8 @@ internal sealed class StartupLogoRuntime
     }
 
     /// <summary>
-    /// Harmony prefix for Landing.Start. Before the original native body runs, consumes at most one already
-    /// completed background result without waiting, then performs the sole admitted Unity decode and Sprite
+    /// Harmony prefix for Landing.Start. Before the original native body runs, consumes the already prepared
+    /// validation result without waiting, then performs the sole admitted Unity decode and Sprite
     /// creation on the main thread. The admission closes here even when nothing is ready, so postfix and Update
     /// can never decode, create resources, or change a fallback into a late custom presentation.
     /// </summary>
@@ -157,7 +157,7 @@ internal sealed class StartupLogoRuntime
 
     /// <summary>
     /// Harmony postfix for Landing.Start. Only captures and evaluates the already constructed resources against
-    /// the native hierarchy after its original body. It never waits for background work and never decodes or
+    /// the native hierarchy after its original body. It never waits for media preparation and never decodes or
     /// creates a texture or sprite; an unready attempt was already cancelled by the prefix.
     /// </summary>
     internal void HandleLandingStarted(Landing landing)
@@ -183,10 +183,11 @@ internal sealed class StartupLogoRuntime
     }
 
     /// <summary>
-    /// Main-thread media admission at the one boundary that precedes the native landing. The worker does all
-    /// file I/O and structural validation off-thread. TryTake is a nonblocking handoff: no completed validated
-    /// read means no decode. The one-way admission is consumed before any Unity work starts, and finished
-    /// resources become Ready only after the complete Static sprite or Animated frame set exists.
+    /// Main-thread media admission at the one boundary that precedes the native landing. The bounded file
+    /// read and structural validation already ran inline without Unity objects. TryTake only hands over that
+    /// prepared result: no completed validated read means no decode. The one-way admission is consumed
+    /// before any Unity work starts, and finished resources become Ready only after the complete Static
+    /// sprite or Animated frame set exists.
     /// </summary>
     private void AdmitCompletedPreparationBeforeNativeStart()
     {
@@ -397,6 +398,7 @@ internal sealed class StartupLogoRuntime
     private void StartMediaPreparation(StartupLogoMetadata metadata)
     {
         string failureReason = null;
+        StartupLogoMediaPreparation preparation = null;
         try
         {
             BlasMod declaringMod;
@@ -409,25 +411,31 @@ internal sealed class StartupLogoRuntime
                 string fullPath;
                 if (TryResolveSelectedFile(declaringMod, metadata.FileName, out fullPath, out failureReason))
                 {
-                    EnsurePreparationPump();
                     StartupLogoAnimationImport animationImport = metadata.SpriteType == StartupLogoSpriteType.Animated
                         ? metadata.AnimationImportInfo
                         : null;
-                    StartupLogoMediaPreparation preparation = new(fullPath, animationImport);
+                    preparation = new StartupLogoMediaPreparation(fullPath, animationImport);
+                    EnsurePreparationPump();
                     _preparingMetadata = metadata;
                     _preparation = preparation;
+                    preparation = null;
                     return;
                 }
             }
         }
         catch (Exception exception)
         {
-            failureReason = "the selected startup logo media could not start background preparation: " + Describe(exception);
+            failureReason = "the selected startup logo media could not be prepared: " + Describe(exception);
+        }
+
+        if (preparation != null)
+        {
+            preparation.Cancel();
         }
 
         CancelPreparation();
         _coordinator.ReportPreparationFailed(
-            failureReason ?? "the selected startup logo media could not start background preparation");
+            failureReason ?? "the selected startup logo media could not be prepared");
     }
 
     private void EnsurePreparationPump()
@@ -478,7 +486,7 @@ internal sealed class StartupLogoRuntime
 
     /// <summary>
     /// Persistent main-thread observation pump for an already activated presentation. It follows the real
-    /// native alpha and advances existing Animated frames. It never waits for preparation, consumes worker
+    /// native alpha and advances existing Animated frames. It never waits for preparation, consumes prepared
     /// results, decodes PNGs, or creates sprites; those decisions ended before the native Landing.Start body.
     /// </summary>
     internal void PumpFrame()

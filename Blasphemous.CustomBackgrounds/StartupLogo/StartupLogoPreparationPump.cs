@@ -7,7 +7,7 @@ namespace Blasphemous.CustomBackgrounds.StartupLogo;
 /// custom presentation is owned, the runtime observes the actual native prompt alpha, including while a
 /// live native Landing is disabled and the owned custom layer itself no longer receives Unity Update calls,
 /// and advances an already activated Animated presentation. Only destruction, missing targets, activation
-/// failure, or teardown release the session. It never admits background results or creates textures/sprites;
+/// failure, or teardown release the session. It never admits prepared results or creates textures/sprites;
 /// media admission happens before the native Landing.Start body, never from Update.
 /// </summary>
 internal sealed class StartupLogoPreparationPump : MonoBehaviour

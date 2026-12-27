@@ -214,8 +214,8 @@ public sealed class StartupLogoMainThreadAdmissionTests
     public void NoValidatedCompletedRead_OrNoPreparedAction_NeverAdmitsUnityDecode(StartupLogoPreparationAction action)
     {
         StartupLogoMainThreadAdmission admission = new();
-        // A validated result cannot authorize anything without a prepared action; a prepared action
-        // cannot authorize anything when the worker has not published a validated result.
+        // Even a validated read cannot authorize anything without a prepared action or when the
+        // caller reports that no validated result is available for this admission.
         bool readAvailable = action == StartupLogoPreparationAction.None;
 
         StartupLogoMainThreadWork work = admission.AdmitBeforeLandingStart(action, readAvailable);
