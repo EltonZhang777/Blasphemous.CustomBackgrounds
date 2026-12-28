@@ -769,12 +769,12 @@ internal sealed class StartupLogoRuntime
             decision.Metadata.FitType,
             firstSprite.rect.width,
             firstSprite.rect.height);
-        Transform layerParent = nativeView.MainImage.transform.parent;
+        Transform layerParent = nativeView.LayerParent;
         GameObject layer = new("StartupLogo_CustomLayer", typeof(RectTransform));
         _customLayer = layer;
         RectTransform rect = layer.GetComponent<RectTransform>();
         rect.SetParent(layerParent, false);
-        rect.SetSiblingIndex(nativeView.MainImage.transform.GetSiblingIndex() + 1);
+        rect.SetSiblingIndex(nativeView.LayerSiblingIndex);
         rect.anchorMin = new Vector2(0.5f, 0.5f);
         rect.anchorMax = new Vector2(0.5f, 0.5f);
         rect.pivot = new Vector2(0.5f, 0.5f);

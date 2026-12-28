@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
 namespace Blasphemous.CustomBackgrounds.TestMod;
@@ -244,19 +245,21 @@ public sealed class StartupLogoStaticProbe : MonoBehaviour
     private void ObserveDisabledAlive(Landing landing)
     {
         Transform root = landing.transform;
-        Transform main = Resolve(root, "MainMenu");
-        Transform press = Resolve(root, "PressAKey");
-        Transform ornament = press == null ? null : Resolve(press, "Background");
-        Transform textPress = Resolve(root, "TextPress");
-        Transform version = Resolve(root, "Version");
-        Transform copyright = Resolve(root, "Copyright");
+        Transform main = ResolveAcrossScene(landing, "MainMenu");
+        Transform press = ResolveAcrossScene(landing, "PressAKey");
+        Transform ornament = press == null ? null : ResolveUnique(press, "Background");
+        Transform textPress = ResolveAcrossScene(landing, "TextPress");
+        Transform version = ResolveAcrossScene(landing, "Version");
+        Transform copyright = ResolveAcrossScene(landing, "Copyright");
         Image mainImage = main == null ? null : main.GetComponent<Image>();
         Image pressImage = press == null ? null : press.GetComponent<Image>();
         Image ornamentImage = ornament == null ? null : ornament.GetComponent<Image>();
         CanvasGroup group = press == null ? null : press.GetComponent<CanvasGroup>();
         Animator pressAnimator = press == null ? null : press.GetComponent<Animator>();
         Animator landingAnimator = root.GetComponent<Animator>();
+        Animator landingFieldAnimator = landing.landingAnimator;
         Animator descendantAnimator = root.GetComponentInChildren<Animator>(true);
+        Animator mainMenuAnimator = main == null ? null : main.GetComponent<Animator>();
         GameObject layer = GameObject.Find("StartupLogo_CustomLayer");
         string state = "landingNumber=" + _landingNumber
             + " landingDestroyed=false landingActiveInHierarchy=" + landing.gameObject.activeInHierarchy
@@ -275,12 +278,18 @@ public sealed class StartupLogoStaticProbe : MonoBehaviour
             + " pressAKeyCanvasGroupBlocksRaycasts=" + (group != null && group.blocksRaycasts)
             + " pressAKeyAnimatorPresent=" + (pressAnimator != null)
             + " landingAnimatorPresent=" + (landingAnimator != null)
+            + " landingFieldAnimatorPresent=" + (landingFieldAnimator != null)
+            + " mainMenuAnimatorPresent=" + (mainMenuAnimator != null)
             + " descendantAnimatorPresentUnderLanding=" + (descendantAnimator != null)
             + " textPressPresent=" + (textPress != null)
             + " versionPresent=" + (version != null)
             + " copyrightPresent=" + (copyright != null)
             + " pressAKeyHasParent=" + (press != null && press.parent != null)
             + " pressAKeyAncestorChainReachesLanding=" + IsDescendantOf(press, root)
+            + " pressAKeyUnderMainMenu=" + IsDescendantOf(press, main)
+            + " textPressUnderMainMenu=" + IsDescendantOf(textPress, main)
+            + " versionUnderMainMenu=" + IsDescendantOf(version, main)
+            + " copyrightUnderMainMenu=" + IsDescendantOf(copyright, main)
             + " customLayerFoundInActiveHierarchy=" + (layer != null)
             + " customLayerImagePresent=" + (layer != null && layer.GetComponent<Image>() != null);
         if (string.Equals(state, _lastDisabledState, StringComparison.Ordinal))
@@ -362,19 +371,21 @@ public sealed class StartupLogoStaticProbe : MonoBehaviour
     private void DiscoverPresented(Landing landing)
     {
         Transform root = landing.transform;
-        Transform main = Resolve(root, "MainMenu");
-        Transform press = Resolve(root, "PressAKey");
-        Transform ornament = press == null ? null : Resolve(press, "Background");
-        Transform textPress = Resolve(root, "TextPress");
-        Transform version = Resolve(root, "Version");
-        Transform copyright = Resolve(root, "Copyright");
+        Transform main = ResolveAcrossScene(landing, "MainMenu");
+        Transform press = ResolveAcrossScene(landing, "PressAKey");
+        Transform ornament = press == null ? null : ResolveUnique(press, "Background");
+        Transform textPress = ResolveAcrossScene(landing, "TextPress");
+        Transform version = ResolveAcrossScene(landing, "Version");
+        Transform copyright = ResolveAcrossScene(landing, "Copyright");
         Image mainImage = main == null ? null : main.GetComponent<Image>();
         Image pressImage = press == null ? null : press.GetComponent<Image>();
         Image ornamentImage = ornament == null ? null : ornament.GetComponent<Image>();
         CanvasGroup group = press == null ? null : press.GetComponent<CanvasGroup>();
         Animator pressAnimator = press == null ? null : press.GetComponent<Animator>();
         Animator landingAnimator = root.GetComponent<Animator>();
+        Animator landingFieldAnimator = landing.landingAnimator;
         Animator descendantAnimator = root.GetComponentInChildren<Animator>(true);
+        Animator mainMenuAnimator = main == null ? null : main.GetComponent<Animator>();
         _nativePrompt = group;
 
         GameObject customLayer = GameObject.Find("StartupLogo_CustomLayer");
@@ -398,8 +409,14 @@ public sealed class StartupLogoStaticProbe : MonoBehaviour
             + " pressAKeyCanvasGroupBlocksRaycasts=" + (_nativePrompt != null && _nativePrompt.blocksRaycasts)
             + " pressAKeyAnimatorPresent=" + (pressAnimator != null)
             + " landingAnimatorPresent=" + (landingAnimator != null)
+            + " landingFieldAnimatorPresent=" + (landingFieldAnimator != null)
+            + " mainMenuAnimatorPresent=" + (mainMenuAnimator != null)
             + " descendantAnimatorPresentUnderLanding=" + (descendantAnimator != null)
             + " pressAKeyAncestorChainReachesLanding=" + IsDescendantOf(press, root)
+            + " pressAKeyUnderMainMenu=" + IsDescendantOf(press, main)
+            + " textPressUnderMainMenu=" + IsDescendantOf(textPress, main)
+            + " versionUnderMainMenu=" + IsDescendantOf(version, main)
+            + " copyrightUnderMainMenu=" + IsDescendantOf(copyright, main)
             + " textPressPresent=" + (textPress != null) + " versionPresent=" + (version != null)
             + " copyrightPresent=" + (copyright != null)
             + " allRequiredNativeObjectsPresent="
@@ -410,13 +427,15 @@ public sealed class StartupLogoStaticProbe : MonoBehaviour
             + " nativeOnlyNoCustomPresentation=" + !customPresented;
         if (customPresented && main != null)
         {
-            layerState += " customParentIsMainMenuParent=" + (customRect.parent == main.parent)
+            layerState += " customParentIsMainMenu=" + (customRect.parent == main)
+                + " customParentIsMainMenuParent=" + (customRect.parent == main.parent)
                 + " mainMenuSiblingIndex=" + main.GetSiblingIndex()
+                + " mainMenuChildCount=" + main.childCount
                 + " customSiblingIndex=" + customRect.GetSiblingIndex()
-                + " pressAKeySiblingIndex=" + RelativeSiblingIndex(press, main)
-                + " textPressSiblingIndex=" + RelativeSiblingIndex(textPress, main)
-                + " versionSiblingIndex=" + RelativeSiblingIndex(version, main)
-                + " copyrightSiblingIndex=" + RelativeSiblingIndex(copyright, main)
+                + " pressAKeySiblingIndexUnderMainMenu=" + DirectChildIndex(press, main)
+                + " textPressSiblingIndexUnderPressAKey=" + DirectChildIndex(textPress, press)
+                + " versionSiblingIndexUnderParent=" + DirectChildIndex(version, version == null ? null : version.parent)
+                + " copyrightSiblingIndexUnderParent=" + DirectChildIndex(copyright, copyright == null ? null : copyright.parent)
                 + " customWidth=" + F(customRect.sizeDelta.x) + " customHeight=" + F(customRect.sizeDelta.y)
                 + " customPreserveAspect=" + _customImage.preserveAspect
                 + " customRaycastTarget=" + _customImage.raycastTarget
@@ -461,11 +480,11 @@ public sealed class StartupLogoStaticProbe : MonoBehaviour
         return names.Count == 0 ? "none" : string.Join(",", names.ToArray());
     }
 
-    private static string RelativeSiblingIndex(Transform item, Transform main)
+    private static string DirectChildIndex(Transform item, Transform parent)
     {
-        return item != null && main != null && item.parent == main.parent
+        return item != null && parent != null && item.parent == parent
             ? item.GetSiblingIndex().ToString(CultureInfo.InvariantCulture)
-            : "notDirectSibling";
+            : "notDirectChild";
     }
 
     private static bool Changed(float current, float previous)
@@ -494,16 +513,67 @@ public sealed class StartupLogoStaticProbe : MonoBehaviour
         return false;
     }
 
-    private static Transform Resolve(Transform scope, string name)
+    private static Transform ResolveAcrossScene(Landing landing, string name)
     {
+        if (landing == null)
+        {
+            return null;
+        }
+
+        Scene scene = landing.gameObject.scene;
+        if (scene.IsValid() && scene.isLoaded)
+        {
+            Transform found = null;
+            foreach (GameObject rootObject in scene.GetRootGameObjects())
+            {
+                if (rootObject == null)
+                {
+                    continue;
+                }
+
+                foreach (Transform candidate in rootObject.GetComponentsInChildren<Transform>(true))
+                {
+                    if (!string.Equals(candidate.name, name, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    if (found != null)
+                    {
+                        return null;
+                    }
+
+                    found = candidate;
+                }
+            }
+
+            return found;
+        }
+
+        return ResolveUnique(landing.transform, name);
+    }
+
+    private static Transform ResolveUnique(Transform scope, string name)
+    {
+        if (scope == null)
+        {
+            return null;
+        }
+
+        Transform found = null;
         foreach (Transform candidate in scope.GetComponentsInChildren<Transform>(true))
         {
             if (string.Equals(candidate.name, name, StringComparison.Ordinal))
             {
-                return candidate;
+                if (found != null)
+                {
+                    return null;
+                }
+
+                found = candidate;
             }
         }
 
-        return null;
+        return found;
     }
 }

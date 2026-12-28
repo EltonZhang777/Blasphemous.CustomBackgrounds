@@ -1,6 +1,7 @@
 using Gameplay.UI.Others.MenuLogic;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
 namespace Blasphemous.CustomBackgrounds.StartupLogo;
@@ -18,13 +19,17 @@ internal sealed class NativeLandingView
         Image mainImage,
         CanvasGroup promptGroup,
         Image pressImage,
-        Image ornamentImage)
+        Image ornamentImage,
+        Transform layerParent,
+        int layerSiblingIndex)
     {
         NativeLanding = nativeLanding;
         MainImage = mainImage;
         PromptGroup = promptGroup;
         PressImage = pressImage;
         OrnamentImage = ornamentImage;
+        LayerParent = layerParent;
+        LayerSiblingIndex = layerSiblingIndex;
         _pressImageWasEnabled = pressImage.enabled;
         _ornamentImageWasEnabled = ornamentImage.enabled;
     }
@@ -39,6 +44,10 @@ internal sealed class NativeLandingView
 
     internal Image OrnamentImage { get; }
 
+    internal Transform LayerParent { get; }
+
+    internal int LayerSiblingIndex { get; }
+
     internal static bool TryCapture(Landing landing, out NativeLandingView view, out string failureReason)
     {
         view = null;
@@ -49,15 +58,15 @@ internal sealed class NativeLandingView
             return false;
         }
 
-        Transform root = landing.transform;
-        Transform main = FindUnique(root, "MainMenu");
-        Transform press = FindUnique(root, "PressAKey");
-        Transform textPress = FindUnique(root, "TextPress");
-        Transform version = FindUnique(root, "Version");
-        Transform copyright = FindUnique(root, "Copyright");
+        List<Transform> roots = CollectSceneRoots(landing);
+        Transform main = FindUnique(roots, "MainMenu");
+        Transform press = FindUnique(roots, "PressAKey");
+        Transform textPress = FindUnique(roots, "TextPress");
+        Transform version = FindUnique(roots, "Version");
+        Transform copyright = FindUnique(roots, "Copyright");
         if (main == null || press == null || textPress == null || version == null || copyright == null)
         {
-            failureReason = "the native Landing is missing a unique MainMenu, PressAKey, TextPress, Version or Copyright object";
+            failureReason = "the loaded Landing scene is missing a unique MainMenu, PressAKey, TextPress, Version or Copyright object";
             return false;
         }
 
@@ -84,31 +93,27 @@ internal sealed class NativeLandingView
             return false;
         }
 
-        Transform layerParent = main.parent;
-        if (layerParent == null || !IsDescendantOf(press, layerParent)
-            || !IsDescendantOf(background, layerParent)
-            || !IsDescendantOf(textPress, layerParent)
-            || !IsDescendantOf(version, layerParent)
-            || !IsDescendantOf(copyright, layerParent))
+        // Landing Manager is a sibling of Canvas, and the native prompt and text live under MainMenu.
+        // A first child of MainMenu draws above MainMenu's own underlay Image and below every existing
+        // child subtree, leaving PressAKey, CanvasGroup, Animator, and all native text objects in place.
+        if (!IsStrictDescendantOf(press, main)
+            || !IsStrictDescendantOf(background, main)
+            || !IsStrictDescendantOf(textPress, main)
+            || !IsStrictDescendantOf(version, main)
+            || !IsStrictDescendantOf(copyright, main))
         {
-            failureReason = "the native Landing layers do not share the dark underlay's parent";
+            failureReason = "the native prompt or text layers are not descendants of the MainMenu underlay";
             return false;
         }
 
-        List<Transform> ordered = new();
-        CollectPreorder(layerParent, ordered);
-        int mainIndex = ordered.IndexOf(main);
-        Transform[] afterCustom = { press, background, textPress, version, copyright };
-        foreach (Transform native in afterCustom)
-        {
-            if (ordered.IndexOf(native) <= mainIndex || IsDescendantOf(native, main))
-            {
-                failureReason = "the native MainMenu underlay is not below every required native text and prompt layer";
-                return false;
-            }
-        }
-
-        view = new NativeLandingView(landing, mainImage, promptGroup, pressImage, ornamentImage);
+        view = new NativeLandingView(
+            landing,
+            mainImage,
+            promptGroup,
+            pressImage,
+            ornamentImage,
+            main,
+            0);
         return true;
     }
 
@@ -129,6 +134,62 @@ internal sealed class NativeLandingView
         {
             OrnamentImage.enabled = _ornamentImageWasEnabled;
         }
+    }
+
+    private static List<Transform> CollectSceneRoots(Landing landing)
+    {
+        List<Transform> roots = new();
+        Scene scene = landing.gameObject.scene;
+        if (scene.IsValid() && scene.isLoaded)
+        {
+            foreach (GameObject rootObject in scene.GetRootGameObjects())
+            {
+                if (rootObject != null)
+                {
+                    roots.Add(rootObject.transform);
+                }
+            }
+        }
+
+        if (roots.Count == 0)
+        {
+            Transform fallback = landing.transform.root;
+            if (fallback != null)
+            {
+                roots.Add(fallback);
+            }
+        }
+
+        return roots;
+    }
+
+    private static Transform FindUnique(List<Transform> roots, string name)
+    {
+        Transform found = null;
+        foreach (Transform root in roots)
+        {
+            if (root == null)
+            {
+                continue;
+            }
+
+            foreach (Transform candidate in root.GetComponentsInChildren<Transform>(true))
+            {
+                if (!string.Equals(candidate.name, name, System.StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (found != null)
+                {
+                    return null;
+                }
+
+                found = candidate;
+            }
+        }
+
+        return found;
     }
 
     private static Transform FindUnique(Transform scope, string name)
@@ -153,9 +214,9 @@ internal sealed class NativeLandingView
         return found;
     }
 
-    private static bool IsDescendantOf(Transform candidate, Transform ancestor)
+    private static bool IsStrictDescendantOf(Transform candidate, Transform ancestor)
     {
-        Transform current = candidate;
+        Transform current = candidate == null ? null : candidate.parent;
         while (current != null)
         {
             if (current == ancestor)
@@ -167,14 +228,5 @@ internal sealed class NativeLandingView
         }
 
         return false;
-    }
-
-    private static void CollectPreorder(Transform current, List<Transform> ordered)
-    {
-        ordered.Add(current);
-        for (int i = 0; i < current.childCount; i++)
-        {
-            CollectPreorder(current.GetChild(i), ordered);
-        }
     }
 }
