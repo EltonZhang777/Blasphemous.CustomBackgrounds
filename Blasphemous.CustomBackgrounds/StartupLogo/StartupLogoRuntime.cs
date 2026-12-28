@@ -347,6 +347,8 @@ internal sealed class StartupLogoRuntime
             return;
         }
 
+        // Sustained observation runs from LateUpdate, after Unity's native Animator evaluation has written
+        // this frame's CanvasGroup alpha and while the custom Image's color change still precedes rendering.
         StartupLogoOpacityDecision opacity = _coordinator.UpdateOpacity(nativeGroup.alpha);
         if (opacity.ShouldApply)
         {
@@ -355,9 +357,9 @@ internal sealed class StartupLogoRuntime
             image.color = color;
         }
 
-        // Frame zero is already assigned before Landing.Start returns. Consume the first pump observation
-        // of this new session without advancing the clock: that observation belongs to the activation frame,
-        // which previously displayed frame zero and began advancing elapsed time only on later frames.
+        // Frame zero is already assigned before Landing.Start returns. Consume the first post-Animator pump
+        // observation of this new session without advancing the clock: that observation belongs to the
+        // activation frame, which renders frame zero before elapsed-time advancement begins on later frames.
         if (_skipInitialAnimationAdvance)
         {
             _skipInitialAnimationAdvance = false;
@@ -509,10 +511,11 @@ internal sealed class StartupLogoRuntime
     }
 
     /// <summary>
-    /// Persistent main-thread observation pump for an already activated presentation. It follows the real
-    /// native alpha and advances existing Animated frames. It never waits for preparation, consumes prepared
-    /// results, decodes PNGs, or creates sprites; those decisions ended within the first Landing.Start, before
-    /// the first Update or render.
+    /// Persistent main-thread observation pump for an already activated presentation. Its LateUpdate runs
+    /// after native Animator evaluation and before rendering. It follows the real post-Animator native alpha
+    /// and advances existing Animated frames. It never waits for preparation, consumes prepared results,
+    /// decodes PNGs, or creates sprites; those decisions ended within the first Landing.Start, before the
+    /// first Update or render.
     /// </summary>
     internal void PumpFrame()
     {

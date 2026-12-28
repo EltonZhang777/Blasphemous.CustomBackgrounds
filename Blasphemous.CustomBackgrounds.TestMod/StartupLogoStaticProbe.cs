@@ -14,6 +14,7 @@ namespace Blasphemous.CustomBackgrounds.TestMod;
 /// a logo, drives input, changes timing, or decides whether the custom presentation is correct. Every emitted
 /// value is read from actual Unity state; the absence of a log line is not evidence that an event occurred.
 /// </summary>
+[DefaultExecutionOrder(10000)]
 public sealed class StartupLogoStaticProbe : MonoBehaviour
 {
     private string _scenario = string.Empty;
@@ -54,8 +55,10 @@ public sealed class StartupLogoStaticProbe : MonoBehaviour
             return;
         }
 
-        // A presentation pump Update may run before or after this probe's Update. Observe again after every
-        // Update has had a chance to run, binding a late layer before sampling its first visible frame.
+        // The production pump runs in LateUpdate at the default execution order, after the native Animators
+        // are evaluated. This probe's positive order places its LateUpdate after that pump, so the samples
+        // below describe the actual alpha pair left for rendering. Observe again here so a layer created
+        // during this frame's Update is bound before its first rendered observation.
         ObserveCustomPresentationChange();
         if (!_landing.isActiveAndEnabled || _nativePrompt == null || _customImage == null)
         {
