@@ -4,8 +4,10 @@ using HarmonyLib;
 namespace Blasphemous.CustomBackgrounds.StartupLogo;
 
 /// <summary>
-/// Admits already prepared media before the original native Landing.Start body, then makes the once-only
-/// presentation decision after that body has established the native hierarchy.
+/// Within the first Landing.Start, admits the already completed inline preparation on the main thread before
+/// Update or rendering, then makes the once-only presentation decision after the original body has established
+/// the native hierarchy. In ModdingAPI 3.0.1 initialization happens inside that original body, so admission can
+/// occur in the prefix when already initialized or in the matching postfix otherwise. Later Starts do nothing.
 /// </summary>
 [HarmonyPatch(typeof(Landing), "Start")]
 internal static class Landing_Start_StartupLogoPatch

@@ -107,8 +107,6 @@ public class CustomBackgrounds : BlasMod, ISlotPersistentMod<SlotSaveData>
 
     protected override void OnAllInitialized()
     {
-        StartupLogoRuntime.Instance.PrepareSelectedCandidate();
-
         // read save data from file
         LoadGlobalSave();
 

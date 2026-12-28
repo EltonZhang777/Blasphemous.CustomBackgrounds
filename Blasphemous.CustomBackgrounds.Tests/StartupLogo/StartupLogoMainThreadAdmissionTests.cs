@@ -44,14 +44,14 @@ public sealed class StartupLogoMainThreadAdmissionTests
         StartupLogoCoordinator coordinator = Select(StartupLogoPreparationAction.PrepareStatic, out StartupLogoPreparationDecision preparation);
         StartupLogoMainThreadAdmission admission = new();
 
-        StartupLogoMainThreadWork work = admission.AdmitBeforeLandingStart(preparation.Action, true);
+        StartupLogoMainThreadWork work = admission.AdmitForFirstLanding(preparation.Action, true);
 
         Assert.Equal(StartupLogoMainThreadWork.DecodeStatic, work);
         Assert.True(admission.WasDecodeAdmitted);
         Assert.True(admission.IsBoundaryClosed);
         Assert.True(coordinator.IsPreparing);
         Assert.True(coordinator.ReportPreparationSucceeded());
-        Assert.Equal(StartupLogoMainThreadWork.None, admission.AdmitBeforeLandingStart(preparation.Action, true));
+        Assert.Equal(StartupLogoMainThreadWork.None, admission.AdmitForFirstLanding(preparation.Action, true));
         StartupLogoPresentationDecision decision = coordinator.EvaluateFirstLanding(StartupLogoTestData.Native(0.6f));
         Assert.True(decision.ShouldActivate);
         Assert.False(decision.ShouldReleasePreparedMedia);
@@ -66,13 +66,13 @@ public sealed class StartupLogoMainThreadAdmissionTests
         StartupLogoAnimationPlan plan = Plan();
         StartupLogoMainThreadAdmission admission = new();
 
-        StartupLogoMainThreadWork work = admission.AdmitBeforeLandingStart(preparation.Action, true);
+        StartupLogoMainThreadWork work = admission.AdmitForFirstLanding(preparation.Action, true);
 
         Assert.Equal(StartupLogoMainThreadWork.DecodeAnimated, work);
         Assert.True(admission.WasDecodeAdmitted);
         Assert.True(coordinator.IsPreparing);
         Assert.False(coordinator.ReportPreparationSucceeded());
-        Assert.Equal(StartupLogoMainThreadWork.None, admission.AdmitBeforeLandingStart(preparation.Action, true));
+        Assert.Equal(StartupLogoMainThreadWork.None, admission.AdmitForFirstLanding(preparation.Action, true));
         Assert.True(coordinator.ReportPreparationSucceeded(plan));
         Assert.True(coordinator.EvaluateFirstLanding(StartupLogoTestData.Native(0.25f)).ShouldActivate);
         Assert.Empty(coordinator.DrainDiagnostics());
@@ -83,7 +83,7 @@ public sealed class StartupLogoMainThreadAdmissionTests
     {
         StartupLogoCoordinator coordinator = Select(StartupLogoPreparationAction.PrepareStatic, out StartupLogoPreparationDecision preparation);
         StartupLogoMainThreadAdmission admission = new();
-        Assert.Equal(StartupLogoMainThreadWork.DecodeStatic, admission.AdmitBeforeLandingStart(preparation.Action, true));
+        Assert.Equal(StartupLogoMainThreadWork.DecodeStatic, admission.AdmitForFirstLanding(preparation.Action, true));
 
         StartupLogoPresentationDecision decision = coordinator.EvaluateFirstLanding(StartupLogoTestData.Native());
 
@@ -91,7 +91,7 @@ public sealed class StartupLogoMainThreadAdmissionTests
         Assert.True(decision.ShouldReleasePreparedMedia);
         Assert.Equal(StartupLogoDiagnosticCode.NotReadyAtFirstLanding, Assert.Single(coordinator.DrainDiagnostics()).Code);
         Assert.False(coordinator.ReportPreparationSucceeded());
-        Assert.Equal(StartupLogoMainThreadWork.None, admission.AdmitBeforeLandingStart(preparation.Action, true));
+        Assert.Equal(StartupLogoMainThreadWork.None, admission.AdmitForFirstLanding(preparation.Action, true));
         Assert.False(coordinator.EvaluateFirstLanding(StartupLogoTestData.Native()).ShouldActivate);
     }
 
@@ -102,7 +102,7 @@ public sealed class StartupLogoMainThreadAdmissionTests
         StartupLogoAnimationPlan plan = Plan();
         StartupLogoAnimationPreparation frames = new(plan);
         StartupLogoMainThreadAdmission admission = new();
-        Assert.Equal(StartupLogoMainThreadWork.DecodeAnimated, admission.AdmitBeforeLandingStart(preparation.Action, true));
+        Assert.Equal(StartupLogoMainThreadWork.DecodeAnimated, admission.AdmitForFirstLanding(preparation.Action, true));
         for (int i = 0; i < plan.FrameCount - 1; i++)
         {
             Assert.True(frames.TryAcceptFrame(i, out string reason), reason);
@@ -119,7 +119,7 @@ public sealed class StartupLogoMainThreadAdmissionTests
         Assert.True(frames.TryAcceptFrame(plan.FrameCount - 1, out string lastReason), lastReason);
         Assert.True(frames.IsReady);
         Assert.False(coordinator.ReportPreparationSucceeded(plan));
-        Assert.Equal(StartupLogoMainThreadWork.None, admission.AdmitBeforeLandingStart(preparation.Action, true));
+        Assert.Equal(StartupLogoMainThreadWork.None, admission.AdmitForFirstLanding(preparation.Action, true));
         Assert.False(coordinator.EvaluateFirstLanding(StartupLogoTestData.Native()).ShouldActivate);
     }
 
@@ -129,10 +129,10 @@ public sealed class StartupLogoMainThreadAdmissionTests
         StartupLogoCoordinator coordinator = Select(StartupLogoPreparationAction.PrepareStatic, out StartupLogoPreparationDecision preparation);
         StartupLogoMainThreadAdmission admission = new();
 
-        Assert.Equal(StartupLogoMainThreadWork.None, admission.AdmitBeforeLandingStart(preparation.Action, false));
+        Assert.Equal(StartupLogoMainThreadWork.None, admission.AdmitForFirstLanding(preparation.Action, false));
         Assert.True(admission.IsBoundaryClosed);
         Assert.False(admission.WasDecodeAdmitted);
-        Assert.Equal(StartupLogoMainThreadWork.None, admission.AdmitBeforeLandingStart(preparation.Action, true));
+        Assert.Equal(StartupLogoMainThreadWork.None, admission.AdmitForFirstLanding(preparation.Action, true));
         Assert.False(admission.WasDecodeAdmitted);
         Assert.True(coordinator.EvaluateFirstLanding(StartupLogoTestData.Native()).ShouldReleasePreparedMedia);
         Assert.Equal(StartupLogoDiagnosticCode.NotReadyAtFirstLanding, Assert.Single(coordinator.DrainDiagnostics()).Code);
@@ -145,7 +145,7 @@ public sealed class StartupLogoMainThreadAdmissionTests
     {
         StartupLogoCoordinator coordinator = Select(StartupLogoPreparationAction.PrepareStatic, out StartupLogoPreparationDecision preparation);
         StartupLogoMainThreadAdmission admission = new();
-        Assert.Equal(StartupLogoMainThreadWork.DecodeStatic, admission.AdmitBeforeLandingStart(preparation.Action, true));
+        Assert.Equal(StartupLogoMainThreadWork.DecodeStatic, admission.AdmitForFirstLanding(preparation.Action, true));
 
         Assert.True(coordinator.ReportPreparationFailed("Unity could not decode the validated bytes"));
         Assert.False(coordinator.IsPreparing);
@@ -157,7 +157,7 @@ public sealed class StartupLogoMainThreadAdmissionTests
         StartupLogoDiagnostic diagnostic = Assert.Single(coordinator.DrainDiagnostics());
         Assert.Equal(StartupLogoDiagnosticCode.PreparationFailed, diagnostic.Code);
         Assert.Contains("Unity could not decode", diagnostic.Message);
-        Assert.Equal(StartupLogoMainThreadWork.None, admission.AdmitBeforeLandingStart(preparation.Action, true));
+        Assert.Equal(StartupLogoMainThreadWork.None, admission.AdmitForFirstLanding(preparation.Action, true));
         Assert.False(coordinator.EvaluateFirstLanding(StartupLogoTestData.Native()).ShouldActivate);
     }
 
@@ -169,17 +169,17 @@ public sealed class StartupLogoMainThreadAdmissionTests
         StartupLogoCoordinator coordinator = Select(action, out StartupLogoPreparationDecision preparation);
         StartupLogoAnimationPlan plan = Plan();
         StartupLogoMainThreadAdmission admission = new();
-        admission.CloseBeforeLandingStart();
+        admission.CloseAdmission();
 
         Assert.True(admission.IsBoundaryClosed);
-        Assert.Equal(StartupLogoMainThreadWork.None, admission.AdmitBeforeLandingStart(preparation.Action, true));
+        Assert.Equal(StartupLogoMainThreadWork.None, admission.AdmitForFirstLanding(preparation.Action, true));
         Assert.False(admission.WasDecodeAdmitted);
         StartupLogoCleanupDecision cleanup = coordinator.NotifyNativeLandingUnloading();
         Assert.True(cleanup.ShouldReleaseCustomObjects);
         Assert.False(cleanup.ShouldRestoreNativeImages);
         Assert.False(coordinator.ReportPreparationSucceeded(action == StartupLogoPreparationAction.PrepareAnimated ? plan : null));
         Assert.False(coordinator.EvaluateFirstLanding(StartupLogoTestData.Native()).ShouldActivate);
-        Assert.Equal(StartupLogoMainThreadWork.None, admission.AdmitBeforeLandingStart(preparation.Action, true));
+        Assert.Equal(StartupLogoMainThreadWork.None, admission.AdmitForFirstLanding(preparation.Action, true));
         Assert.Empty(coordinator.DrainDiagnostics());
     }
 
@@ -188,7 +188,7 @@ public sealed class StartupLogoMainThreadAdmissionTests
     {
         StartupLogoCoordinator coordinator = Select(StartupLogoPreparationAction.PrepareStatic, out StartupLogoPreparationDecision preparation);
         StartupLogoMainThreadAdmission admission = new();
-        Assert.Equal(StartupLogoMainThreadWork.DecodeStatic, admission.AdmitBeforeLandingStart(preparation.Action, true));
+        Assert.Equal(StartupLogoMainThreadWork.DecodeStatic, admission.AdmitForFirstLanding(preparation.Action, true));
         Assert.True(coordinator.ReportPreparationSucceeded());
         StartupLogoNativeObservation unusable = new()
         {
@@ -204,7 +204,7 @@ public sealed class StartupLogoMainThreadAdmissionTests
         StartupLogoDiagnostic diagnostic = Assert.Single(coordinator.DrainDiagnostics());
         Assert.Equal(StartupLogoDiagnosticCode.UnstableNativeStructure, diagnostic.Code);
         Assert.Contains("MainMenu was not available", diagnostic.Message);
-        Assert.Equal(StartupLogoMainThreadWork.None, admission.AdmitBeforeLandingStart(preparation.Action, true));
+        Assert.Equal(StartupLogoMainThreadWork.None, admission.AdmitForFirstLanding(preparation.Action, true));
     }
 
     [Theory]
@@ -218,11 +218,11 @@ public sealed class StartupLogoMainThreadAdmissionTests
         // caller reports that no validated result is available for this admission.
         bool readAvailable = action == StartupLogoPreparationAction.None;
 
-        StartupLogoMainThreadWork work = admission.AdmitBeforeLandingStart(action, readAvailable);
+        StartupLogoMainThreadWork work = admission.AdmitForFirstLanding(action, readAvailable);
 
         Assert.Equal(StartupLogoMainThreadWork.None, work);
         Assert.True(admission.IsBoundaryClosed);
         Assert.False(admission.WasDecodeAdmitted);
-        Assert.Equal(StartupLogoMainThreadWork.None, admission.AdmitBeforeLandingStart(action, true));
+        Assert.Equal(StartupLogoMainThreadWork.None, admission.AdmitForFirstLanding(action, true));
     }
 }

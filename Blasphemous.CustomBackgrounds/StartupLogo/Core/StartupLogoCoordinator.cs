@@ -220,15 +220,16 @@ public sealed class StartupLogoCoordinator
     /// <summary>
     /// True only while preparation is pending and the first Landing decision has not been latched.
     /// Late results, failures after fallback and completions after cleanup observe false. The Unity
-    /// adapter admits a completed preparation result only before the native Landing.Start body; this state alone
-    /// does not permit main-thread decoding.
+    /// adapter may admit a completed preparation result once within the first Landing.Start, before its first
+    /// Update or render; this state alone does not permit main-thread decoding.
     /// </summary>
     public bool IsPreparing => _preparationState == PreparationState.Preparing && !_firstLandingEvaluated;
 
     /// <summary>
     /// True when preparation is pending or a complete presentation is ready but the once-only first
     /// decision has not yet been latched. Failure, fallback, cleanup and that decision all end it. This is a
-    /// read-only status; the Unity adapter does not defer its presentation boundary or decode in Update.
+    /// read-only status; the Unity adapter makes its admission and presentation decisions within the first
+    /// Landing.Start and never defers them to later Starts, Update or a timer.
     /// </summary>
     public bool IsAwaitingFirstLanding
     {

@@ -19,6 +19,8 @@ internal sealed class StartupLogoRuntime
 
     private readonly StartupLogoCoordinator _coordinator = new();
     private readonly StartupLogoMainThreadAdmission _mainThreadAdmission = new();
+    private readonly StartupLogoFirstLandingGate _landingStartGate = new();
+    private readonly List<string> _pendingTraces = new();
     private readonly Dictionary<string, BlasMod> _declaringMods = new(StringComparer.Ordinal);
     private CustomBackgrounds _owner;
     private Texture2D _ownedTexture;
@@ -32,8 +34,6 @@ internal sealed class StartupLogoRuntime
     private StartupLogoMetadata _preparingMetadata;
     private StartupLogoPreparationAction _preparationAction;
     private StartupLogoPreparationPump _pump;
-    private bool _firstLandingStartObserved;
-    private bool _landingStartInProgress;
     private bool _skipInitialAnimationAdvance;
 
     private StartupLogoRuntime()
@@ -42,7 +42,14 @@ internal sealed class StartupLogoRuntime
 
     internal void Initialize(CustomBackgrounds owner)
     {
+        _landingStartGate.ObserveRuntimeInitialized();
         _owner = owner;
+        foreach (string pendingTrace in _pendingTraces)
+        {
+            ModLog.Info("[StartupLogo] " + pendingTrace, _owner);
+        }
+
+        _pendingTraces.Clear();
         StartupLogoSelection selection;
         try
         {
@@ -107,7 +114,7 @@ internal sealed class StartupLogoRuntime
     /// <summary>
     /// Prepares the selected candidate once, as soon as registrations are available. This method resolves
     /// the path and performs the bounded read and pure PNG/Animated validation inline for that candidate.
-    /// It never touches Unity textures or sprites; those remain exclusive to the first Landing.Start prefix.
+    /// It never touches Unity textures or sprites; those remain exclusive to the one admitted first-Landing boundary.
     /// </summary>
     internal void PrepareSelectedCandidate()
     {
@@ -129,47 +136,60 @@ internal sealed class StartupLogoRuntime
     }
 
     /// <summary>
-    /// Harmony prefix for Landing.Start. Before the original native body runs, consumes the already prepared
-    /// validation result without waiting, then performs the sole admitted Unity decode and Sprite
-    /// creation on the main thread. The admission closes here even when nothing is ready, so postfix and Update
-    /// can never decode, create resources, or change a fallback into a late custom presentation.
+    /// Harmony prefix for Landing.Start. If the runtime is already initialized, it consumes the prepared
+    /// validation result without waiting and performs the one admitted Unity decode and Sprite creation on the
+    /// main thread. If the prefix precedes mod initialization, it spends no admission and lets the matching
+    /// postfix decide after the original body. Later Starts are ignored, and Update never decodes or changes a fallback.
     /// </summary>
     internal void HandleLandingStarting()
     {
         try
         {
-            if (_firstLandingStartObserved)
+            StartupLogoFirstLandingAction action = _landingStartGate.BeginFirstStart();
+            if (action == StartupLogoFirstLandingAction.WaitForInitialization)
+            {
+                // In ModdingAPI 3.0.1 the original Landing.Start body calls Core.PreInit, whose postfix
+                // initializes and registers mods. Do not spend or close the admission window before that.
+                Trace("[LandingStartDeferred] The first native Landing.Start began before mod initialization; admission waits for the postfix of this same Start.");
+                return;
+            }
+
+            if (action != StartupLogoFirstLandingAction.AdmitNow)
             {
                 return;
             }
 
-            _firstLandingStartObserved = true;
-            _landingStartInProgress = true;
-            AdmitCompletedPreparationBeforeNativeStart();
+            AdmitCompletedPreparationAtFirstLanding();
             PublishDiagnostics();
         }
         catch (Exception exception)
         {
-            _landingStartInProgress = false;
+            _landingStartGate.AbandonFirstStart();
             FailClosed(exception);
         }
     }
 
     /// <summary>
-    /// Harmony postfix for Landing.Start. Only captures and evaluates the already constructed resources against
-    /// the native hierarchy after its original body. It never waits for media preparation and never decodes or
-    /// creates a texture or sprite; an unready attempt was already cancelled by the prefix.
+    /// Harmony postfix for Landing.Start. If the prefix ran before ModdingAPI initialization, the original body
+    /// initialized and registered mods synchronously; only that deferred first Start admits the already completed
+    /// preparation here, on the same main-thread call and before any Update or render. Otherwise it only captures
+    /// and evaluates resources already constructed in the prefix. It never waits for background work or later callbacks.
     /// </summary>
     internal void HandleLandingStarted(Landing landing)
     {
         try
         {
-            if (!_landingStartInProgress)
+            if (!_landingStartGate.TryFinishFirstStart(out bool admitAfterNativeBody))
             {
                 return;
             }
 
-            _landingStartInProgress = false;
+            if (admitAfterNativeBody)
+            {
+                AdmitCompletedPreparationAtFirstLanding();
+                PublishDiagnostics();
+            }
+
             NativeLandingView nativeView;
             string unsafeReason;
             bool usable = NativeLandingView.TryCapture(landing, out nativeView, out unsafeReason);
@@ -177,23 +197,23 @@ internal sealed class StartupLogoRuntime
         }
         catch (Exception exception)
         {
-            _landingStartInProgress = false;
+            _landingStartGate.AbandonFirstStart();
             FailClosed(exception);
         }
     }
 
     /// <summary>
-    /// Main-thread media admission at the one boundary that precedes the native landing. The bounded file
-    /// read and structural validation already ran inline without Unity objects. TryTake only hands over that
-    /// prepared result: no completed validated read means no decode. The one-way admission is consumed
-    /// before any Unity work starts, and finished resources become Ready only after the complete Static
-    /// sprite or Animated frame set exists.
+    /// Main-thread media admission during the first Landing.Start, before its first Update or render. The bounded
+    /// file read and structural validation already ran inline without Unity objects. Runtime invokes this at the
+    /// prefix when already initialized, or at the matching postfix when ModdingAPI initialized inside the original
+    /// body. TryTake only hands over that result: no completed validated read means no decode. The one-way admission
+    /// is consumed before any Unity work starts, and Ready requires every Static sprite or Animated frame resource.
     /// </summary>
-    private void AdmitCompletedPreparationBeforeNativeStart()
+    private void AdmitCompletedPreparationAtFirstLanding()
     {
         if (!_coordinator.IsPreparing)
         {
-            _mainThreadAdmission.CloseBeforeLandingStart();
+            _mainThreadAdmission.CloseAdmission();
             return;
         }
 
@@ -201,7 +221,7 @@ internal sealed class StartupLogoRuntime
         StartupLogoMediaLoadResult result = null;
         bool completed = pending != null && pending.TryTake(out result);
         bool validatedReadAvailable = completed && result != null && result.Succeeded;
-        StartupLogoMainThreadWork work = _mainThreadAdmission.AdmitBeforeLandingStart(
+        StartupLogoMainThreadWork work = _mainThreadAdmission.AdmitForFirstLanding(
             _preparationAction,
             validatedReadAvailable);
         if (work == StartupLogoMainThreadWork.None)
@@ -266,12 +286,16 @@ internal sealed class StartupLogoRuntime
             _coordinator.ReportPreparationFailed(failureReason);
             ReleaseMedia();
         }
+        else
+        {
+            Trace("[MainThreadMediaReady] Startup logo '" + metadata.Name + "' was decoded and its complete owned resources were created on the main thread within the first Landing.Start call (" + work + ").");
+        }
     }
 
     private void PresentFirstLanding(NativeLandingView nativeView, bool usable, string unsafeReason)
     {
-        // The native body has now run. Ready means its complete owned Static sprite or Animated frame set
-        // was already created before that body began; this observes the actual CanvasGroup alpha for activation.
+        // The native body has now run. Ready means every owned Static sprite or Animated frame resource exists
+        // before the first Update or render; this observes the actual CanvasGroup alpha for activation.
         StartupLogoNativeObservation observation = new()
         {
             IsUsable = usable,
@@ -369,9 +393,8 @@ internal sealed class StartupLogoRuntime
     /// <summary>Releases custom ownership when the plugin is disposed; never touches plugin-shared native state.</summary>
     internal void Dispose()
     {
-        _mainThreadAdmission.CloseBeforeLandingStart();
-        _firstLandingStartObserved = true;
-        _landingStartInProgress = false;
+        _landingStartGate.AbandonFirstStart();
+        _mainThreadAdmission.CloseAdmission();
         try
         {
             if (_session != null)
@@ -419,6 +442,7 @@ internal sealed class StartupLogoRuntime
                     _preparingMetadata = metadata;
                     _preparation = preparation;
                     preparation = null;
+                    Trace("[InlinePreparationComplete] Startup logo '" + metadata.Name + "' was read and structurally validated during mod initialization (" + _preparationAction + "); main-thread decoding is still pending.");
                     return;
                 }
             }
@@ -487,7 +511,8 @@ internal sealed class StartupLogoRuntime
     /// <summary>
     /// Persistent main-thread observation pump for an already activated presentation. It follows the real
     /// native alpha and advances existing Animated frames. It never waits for preparation, consumes prepared
-    /// results, decodes PNGs, or creates sprites; those decisions ended before the native Landing.Start body.
+    /// results, decodes PNGs, or creates sprites; those decisions ended within the first Landing.Start, before
+    /// the first Update or render.
     /// </summary>
     internal void PumpFrame()
     {
@@ -500,7 +525,7 @@ internal sealed class StartupLogoRuntime
 
     private void CancelPreparation()
     {
-        _mainThreadAdmission.CloseBeforeLandingStart();
+        _mainThreadAdmission.CloseAdmission();
         StartupLogoMediaPreparation pending = _preparation;
         _preparation = null;
         _preparingMetadata = null;
@@ -915,7 +940,7 @@ internal sealed class StartupLogoRuntime
 
     private void FailClosed(Exception exception)
     {
-        _mainThreadAdmission.CloseBeforeLandingStart();
+        _mainThreadAdmission.CloseAdmission();
         CancelPreparation();
         _coordinator.ReportPreparationFailed(Describe(exception));
         StartupLogoNativeObservation observation = new()
@@ -975,6 +1000,17 @@ internal sealed class StartupLogoRuntime
         {
             ModLog.Error(line, _owner);
         }
+    }
+
+    private void Trace(string message)
+    {
+        if (_owner == null)
+        {
+            _pendingTraces.Add(message);
+            return;
+        }
+
+        ModLog.Info("[StartupLogo] " + message, _owner);
     }
 
     private static string Describe(Exception exception)

@@ -1,6 +1,6 @@
 namespace Blasphemous.CustomBackgrounds.StartupLogo.Core;
 
-/// <summary>Main-thread Unity work permitted by the one-time pre-Landing admission.</summary>
+/// <summary>Main-thread Unity work permitted by the one-time first-Landing admission.</summary>
 internal enum StartupLogoMainThreadWork
 {
     None,
@@ -9,29 +9,30 @@ internal enum StartupLogoMainThreadWork
 }
 
 /// <summary>
-/// One-way admission for Unity media construction. It opens with candidate preparation and closes before the
-/// original native Landing.Start body runs, whether or not validated bytes are available at that instant.
-/// Successful admission permits the adapter to decode once and create the complete Sprite set on the main
-/// thread. It does not itself report readiness; only a finished decode followed by the coordinator's report
-/// can do that. Every later admission attempt, including one after cleanup or disposal, returns None.
+/// One-way admission for Unity media construction during the first Landing.Start. The adapter decides when to
+/// invoke it: at the Start prefix if the runtime is already initialized, otherwise at that same Start's postfix
+/// after inline ModdingAPI initialization. In both cases it runs before any Update or render. Successful
+/// admission permits the adapter to decode once and create the complete Sprite set on the main thread. It does
+/// not itself report readiness; only a finished decode followed by the coordinator's report can do that. Every
+/// later admission attempt, including one after cleanup or disposal, returns None.
 /// </summary>
 internal sealed class StartupLogoMainThreadAdmission
 {
     private bool _boundaryClosed;
     private bool _decodeAdmitted;
 
-    /// <summary>True once the single pre-LandingStart admission opportunity has been consumed or revoked.</summary>
+    /// <summary>True once the single first-Landing admission opportunity has been consumed or revoked.</summary>
     internal bool IsBoundaryClosed => _boundaryClosed;
 
     /// <summary>True when this attempt admitted exactly one Static or Animated media construction.</summary>
     internal bool WasDecodeAdmitted => _decodeAdmitted;
 
     /// <summary>
-    /// Consumes the one opportunity before the original native Landing.Start body. A validated preparation
-    /// result must already be available to the main thread without waiting; its bytes are not Unity resources.
-    /// The returned work describes what may be decoded and created synchronously before returning to native.
+    /// Consumes the one opportunity within the first Landing.Start. A validated preparation result must already
+    /// be available to the main thread without waiting; its bytes are not Unity resources. The returned work
+    /// describes what may be decoded and created synchronously before this Start returns to Unity.
     /// </summary>
-    internal StartupLogoMainThreadWork AdmitBeforeLandingStart(
+    internal StartupLogoMainThreadWork AdmitForFirstLanding(
         StartupLogoPreparationAction preparationAction,
         bool validatedReadAvailable)
     {
@@ -68,8 +69,8 @@ internal sealed class StartupLogoMainThreadAdmission
         return work;
     }
 
-    /// <summary>Revokes admission before native start when pending work is abandoned or ownership ends.</summary>
-    internal void CloseBeforeLandingStart()
+    /// <summary>Revokes admission when the runtime is disposed or has no preparation to admit.</summary>
+    internal void CloseAdmission()
     {
         _boundaryClosed = true;
     }
