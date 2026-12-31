@@ -443,8 +443,12 @@ internal sealed class StartupLogoRuntime
                     EnsurePreparationPump();
                     _preparingMetadata = metadata;
                     _preparation = preparation;
+                    if (preparation.TryGetInlinePreparationSuccessTrace(metadata.Name, _preparationAction, out string trace))
+                    {
+                        Trace(trace);
+                    }
+
                     preparation = null;
-                    Trace("[InlinePreparationComplete] Startup logo '" + metadata.Name + "' was read and structurally validated during mod initialization (" + _preparationAction + "); main-thread decoding is still pending.");
                     return;
                 }
             }

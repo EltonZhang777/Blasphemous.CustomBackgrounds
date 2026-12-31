@@ -62,6 +62,30 @@ internal sealed class StartupLogoMediaPreparation
         }
     }
 
+    /// <summary>
+    /// Produces the inline completion trace only while a completed result exists and its read plus
+    /// structural validation succeeded. Failed preparations keep their concrete failure for admission.
+    /// </summary>
+    internal bool TryGetInlinePreparationSuccessTrace(
+        string startupLogoName,
+        StartupLogoPreparationAction action,
+        out string trace)
+    {
+        lock (_gate)
+        {
+            if (_result == null || !_result.Succeeded)
+            {
+                trace = null;
+                return false;
+            }
+
+            trace = "[InlinePreparationComplete] Startup logo '" + startupLogoName
+                + "' was read and structurally validated during mod initialization (" + action
+                + "); main-thread decoding is still pending.";
+            return true;
+        }
+    }
+
     /// <summary>Ends this attempt and discards any retained bytes and failure result.</summary>
     internal void Cancel()
     {
