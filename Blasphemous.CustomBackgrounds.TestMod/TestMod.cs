@@ -14,6 +14,7 @@ internal sealed class TestMod : BlasMod
     private static readonly string[] ProbeMetadataFiles =
     {
         "static-transparent.json",
+        "static-partial-alpha.json",
         "static-letterbox-fit-screen.json",
         "static-letterbox-keep-fit.json",
         "static-letterbox-keep-fill.json",
@@ -22,7 +23,13 @@ internal sealed class TestMod : BlasMod
         "static-corrupt.json",
         "static-bad-crc.json",
         "static-decoder-reject.json",
+        "static-decoder-false.json",
+        "static-decoder-invalid-zlib-header.json",
         "animated-cycle.json",
+        "animated-original-resolution.json",
+        "animated-keep-ratio-fill.json",
+        "animated-fit-screen-ratio.json",
+        "animated-partial-alpha.json",
         "animated-corrupt.json",
         "animated-incomplete.json",
         "animated-zero-frames.json",

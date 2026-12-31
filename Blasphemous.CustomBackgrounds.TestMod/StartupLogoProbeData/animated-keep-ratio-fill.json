@@ -1,0 +1,12 @@
+{
+    "name": "probe-animated-keep-ratio-fill",
+    "fileName": "animated-layout-cycle.png",
+    "spriteType": "Animated",
+    "fitType": "KeepRatioFillScreen",
+    "spriteImportInfo": {},
+    "animationImportInfo": {
+        "Width": 160,
+        "Height": 160,
+        "SecondsPerFrame": 0.25
+    }
+}

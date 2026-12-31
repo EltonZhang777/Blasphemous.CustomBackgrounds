@@ -2,6 +2,7 @@ using Blasphemous.CustomBackgrounds.StartupLogo;
 using Blasphemous.CustomBackgrounds.StartupLogo.Core;
 using System;
 using System.IO;
+using System.Security.Cryptography;
 using Xunit;
 
 namespace Blasphemous.CustomBackgrounds.Tests.StartupLogo;
@@ -464,6 +465,129 @@ public sealed class StartupLogoAnimationTests
 
         Assert.False(PngStructureValidator.Validate(File.ReadAllBytes(ProbeFixturePath("corrupt.png")), out PngHeader _, out string? corruptReason));
         Assert.False(string.IsNullOrEmpty(corruptReason));
+    }
+
+    [Fact]
+    public void CompanionOriginalResolutionAnimatedFixture_PinsPatternSheetAndLayoutContract()
+    {
+        string json = File.ReadAllText(ProbeFixturePath("animated-original-resolution.json"));
+
+        Assert.True(StartupLogoDeclarationReader.TryRead(json, out StartupLogoDeclaration declaration, out string? readFailure), readFailure);
+        StartupLogoCoordinator coordinator = new();
+        StartupLogoRegistrationResult registration = coordinator.Register(declaration, "companion.mod");
+
+        Assert.True(registration.Accepted);
+        Assert.Empty(coordinator.DrainDiagnostics());
+        StartupLogoMetadata metadata = registration.Metadata!;
+        Assert.Equal(StartupLogoSpriteType.Animated, metadata.SpriteType);
+        Assert.Equal(StartupLogoFitType.KeepOriginalResolution, metadata.FitType);
+        Assert.Equal("animated-layout-cycle.png", metadata.FileName);
+        Assert.Equal(160, metadata.AnimationImportInfo!.Width);
+        Assert.Equal(160, metadata.AnimationImportInfo.Height);
+        Assert.Equal(0.25d, metadata.AnimationImportInfo.SecondsPerFrame);
+
+        string path = ProbeFixturePath(metadata.FileName);
+        byte[] bytes = File.ReadAllBytes(path);
+        Assert.True(PngStructureValidator.Validate(bytes, out PngHeader header, out string? reason), reason);
+        Assert.Equal(480, header.Width);
+        Assert.Equal(160, header.Height);
+        Assert.Equal(8, header.BitDepth);
+        Assert.Equal(6, header.ColorType);
+        using (SHA256 sha256 = SHA256.Create())
+        {
+            Assert.Equal(
+                "D8566E4537E5555F0F2776EDDBC5495934F9FD7404A779502E1B9464A1E97A04",
+                BitConverter.ToString(sha256.ComputeHash(bytes)).Replace("-", string.Empty));
+        }
+
+        StartupLogoMediaPreparation preparation = new(
+            path,
+            new StartupLogoAnimationImport(160, 160, 0.25f));
+        Assert.True(preparation.TryTake(out StartupLogoMediaLoadResult result));
+        Assert.True(result.Succeeded);
+        Assert.Equal(bytes, result.Bytes);
+        Assert.NotNull(result.AnimationPlan);
+        Assert.Equal(3, result.AnimationPlan.FrameCount);
+        AssertFrame(result.AnimationPlan.GetFrameRect(0), 0, 0, 160, 160);
+        AssertFrame(result.AnimationPlan.GetFrameRect(1), 160, 0, 160, 160);
+        AssertFrame(result.AnimationPlan.GetFrameRect(2), 320, 0, 160, 160);
+
+        StartupLogoLayoutResult layout = StartupLogoLayout.Calculate(metadata.FitType, 160f, 160f);
+        Assert.Equal(160f, layout.Width, 4);
+        Assert.Equal(160f, layout.Height, 4);
+        Assert.True(layout.PreserveAspect);
+    }
+
+    [Fact]
+    public void CompanionKeepRatioFillAnimatedFixture_ReusesPatternSheetAndFillLayoutContract()
+    {
+        string json = File.ReadAllText(ProbeFixturePath("animated-keep-ratio-fill.json"));
+
+        Assert.True(StartupLogoDeclarationReader.TryRead(json, out StartupLogoDeclaration declaration, out string? readFailure), readFailure);
+        StartupLogoCoordinator coordinator = new();
+        StartupLogoRegistrationResult registration = coordinator.Register(declaration, "companion.mod");
+
+        Assert.True(registration.Accepted);
+        Assert.Empty(coordinator.DrainDiagnostics());
+        StartupLogoMetadata metadata = registration.Metadata!;
+        Assert.Equal(StartupLogoSpriteType.Animated, metadata.SpriteType);
+        Assert.Equal(StartupLogoFitType.KeepRatioFillScreen, metadata.FitType);
+        Assert.Equal("animated-layout-cycle.png", metadata.FileName);
+        Assert.Equal(160, metadata.AnimationImportInfo!.Width);
+        Assert.Equal(160, metadata.AnimationImportInfo.Height);
+        Assert.Equal(0.25d, metadata.AnimationImportInfo.SecondsPerFrame);
+
+        byte[] bytes = File.ReadAllBytes(ProbeFixturePath(metadata.FileName));
+        Assert.True(PngStructureValidator.Validate(bytes, out PngHeader header, out string? reason), reason);
+        Assert.Equal(480, header.Width);
+        Assert.Equal(160, header.Height);
+        using (SHA256 sha256 = SHA256.Create())
+        {
+            Assert.Equal(
+                "D8566E4537E5555F0F2776EDDBC5495934F9FD7404A779502E1B9464A1E97A04",
+                BitConverter.ToString(sha256.ComputeHash(bytes)).Replace("-", string.Empty));
+        }
+
+        StartupLogoLayoutResult layout = StartupLogoLayout.Calculate(metadata.FitType, 160f, 160f);
+        Assert.Equal(640f, layout.Width, 4);
+        Assert.Equal(640f, layout.Height, 4);
+        Assert.True(layout.PreserveAspect);
+    }
+
+    [Fact]
+    public void CompanionFitScreenRatioAnimatedFixture_ReusesPatternSheetAndStretchLayoutContract()
+    {
+        string json = File.ReadAllText(ProbeFixturePath("animated-fit-screen-ratio.json"));
+
+        Assert.True(StartupLogoDeclarationReader.TryRead(json, out StartupLogoDeclaration declaration, out string? readFailure), readFailure);
+        StartupLogoCoordinator coordinator = new();
+        StartupLogoRegistrationResult registration = coordinator.Register(declaration, "companion.mod");
+
+        Assert.True(registration.Accepted);
+        Assert.Empty(coordinator.DrainDiagnostics());
+        StartupLogoMetadata metadata = registration.Metadata!;
+        Assert.Equal(StartupLogoSpriteType.Animated, metadata.SpriteType);
+        Assert.Equal(StartupLogoFitType.FitScreenRatio, metadata.FitType);
+        Assert.Equal("animated-layout-cycle.png", metadata.FileName);
+        Assert.Equal(160, metadata.AnimationImportInfo!.Width);
+        Assert.Equal(160, metadata.AnimationImportInfo.Height);
+        Assert.Equal(0.25d, metadata.AnimationImportInfo.SecondsPerFrame);
+
+        byte[] bytes = File.ReadAllBytes(ProbeFixturePath(metadata.FileName));
+        Assert.True(PngStructureValidator.Validate(bytes, out PngHeader header, out string? reason), reason);
+        Assert.Equal(480, header.Width);
+        Assert.Equal(160, header.Height);
+        using (SHA256 sha256 = SHA256.Create())
+        {
+            Assert.Equal(
+                "D8566E4537E5555F0F2776EDDBC5495934F9FD7404A779502E1B9464A1E97A04",
+                BitConverter.ToString(sha256.ComputeHash(bytes)).Replace("-", string.Empty));
+        }
+
+        StartupLogoLayoutResult layout = StartupLogoLayout.Calculate(metadata.FitType, 160f, 160f);
+        Assert.Equal(640f, layout.Width, 4);
+        Assert.Equal(360f, layout.Height, 4);
+        Assert.False(layout.PreserveAspect);
     }
 
     private static StartupLogoCoordinator SelectAnimated(out StartupLogoRegistrationResult registration)

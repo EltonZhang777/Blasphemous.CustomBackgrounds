@@ -1,0 +1,12 @@
+{
+    "name": "probe-animated-partial-alpha",
+    "fileName": "animated-partial-alpha.png",
+    "spriteType": "Animated",
+    "fitType": "FitScreenRatio",
+    "spriteImportInfo": {},
+    "animationImportInfo": {
+        "Width": 320,
+        "Height": 180,
+        "SecondsPerFrame": 0.25
+    }
+}
