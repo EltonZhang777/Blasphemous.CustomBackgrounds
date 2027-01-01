@@ -1,7 +1,10 @@
 using Blasphemous.CustomBackgrounds.Series;
 using Blasphemous.ModdingAPI;
+using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Text;
+using UnityEngine;
 
 namespace Blasphemous.CustomBackgrounds.TestMod;
 
@@ -16,7 +19,9 @@ internal sealed class MainMenuSeriesObserver
     private string? _lastLoadingAvailability;
     private string? _lastState;
     private string? _lastLoadingState;
+    private bool _lastLoadingActive;
     private bool _scenarioDeclared;
+    private int _captureSequence;
 
     internal void Observe()
     {
@@ -62,7 +67,62 @@ internal sealed class MainMenuSeriesObserver
             ModLog.Info("[SERIES_OBSERVED] loading.available " + availability);
         }
 
-        ObserveState(product, DisplayPosition.Loading, "loading.selection", ref _lastLoadingState);
+        BackgroundSeriesState state = product.GetBackgroundSeriesState(DisplayPosition.Loading);
+        string selection = DescribeState(state);
+        if (!string.Equals(selection, _lastLoadingState, StringComparison.Ordinal))
+        {
+            string previous = _lastLoadingState ?? "<initial-ordinary>";
+            _lastLoadingState = selection;
+            ModLog.Info("[SERIES_OBSERVED] loading.selection " + selection + " | previous=" + previous);
+            if (state.Active || _lastLoadingActive)
+            {
+                CaptureLoadingFrame(state);
+            }
+        }
+
+        _lastLoadingActive = state.Active;
+    }
+
+    private void CaptureLoadingFrame(BackgroundSeriesState state)
+    {
+        string? directory = Environment.GetEnvironmentVariable("CB_SERIES_CAPTURE_DIR");
+        if (string.IsNullOrEmpty(directory))
+        {
+            return;
+        }
+
+        try
+        {
+            Directory.CreateDirectory(directory);
+            string effective = FileToken(state.EffectiveSeriesId ?? "ordinary");
+            string displayed = FileToken(state.DisplayedCandidateId ?? "none");
+            string fileName = _captureSequence.ToString("D3")
+                + "-loading-effective-" + effective
+                + "-displayed-" + displayed
+                + "-active-" + state.Active
+                + "-original-" + state.DisplayedCandidateIsOriginal
+                + ".png";
+            _captureSequence++;
+            string path = Path.Combine(directory, fileName);
+            ModLog.Info("[SERIES_CAPTURE] requested file=" + path + " " + DescribeState(state));
+            ScreenCapture.CaptureScreenshot(path);
+        }
+        catch (Exception exception)
+        {
+            ModLog.Error("[SERIES_CAPTURE] failed error=" + exception.GetType().Name + ": " + exception.Message);
+        }
+    }
+
+    private static string FileToken(string value)
+    {
+        StringBuilder builder = new();
+        for (int i = 0; i < value.Length; i++)
+        {
+            char character = value[i];
+            builder.Append(Array.IndexOf(Path.GetInvalidFileNameChars(), character) >= 0 ? '_' : character);
+        }
+
+        return builder.ToString();
     }
 
     private static void ObserveState(
