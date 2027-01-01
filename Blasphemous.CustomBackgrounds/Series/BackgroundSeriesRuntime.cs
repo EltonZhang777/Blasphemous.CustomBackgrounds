@@ -534,7 +534,7 @@ public sealed class BackgroundSeriesRuntime
 
         foreach (BackgroundSeriesDefinition definition in definitions)
         {
-            string reason = ValidateDefinition(definition, expectedOwnership);
+            string reason = BackgroundSeriesDefinitionValidator.Validate(definition, expectedOwnership);
             if (reason != null)
             {
                 _diagnostics.Warn($"Background series definition was rejected: {reason}");
@@ -550,49 +550,6 @@ public sealed class BackgroundSeriesRuntime
             _definitions.Add(definition.Id, definition);
             _orderedDefinitions.Add(definition);
         }
-    }
-
-    private static string ValidateDefinition(BackgroundSeriesDefinition definition, BackgroundSeriesOwnership expectedOwnership)
-    {
-        if (definition == null)
-        {
-            return "the definition is null";
-        }
-
-        if (BackgroundSeriesConfigurationParser.IsBlank(definition.Id)
-            || definition.Id.Trim().Length != definition.Id.Length)
-        {
-            return "a non-empty stable id without surrounding whitespace is required";
-        }
-
-        if (BackgroundSeriesConfigurationParser.IsBlank(definition.Name))
-        {
-            return $"series '{definition.Id}' requires a display name";
-        }
-
-        if (definition.Ownership != expectedOwnership)
-        {
-            return $"series '{definition.Id}' has an unexpected ownership kind";
-        }
-
-        if (!Enum.IsDefined(typeof(SeriesCandidateSource), definition.CandidateSource))
-        {
-            return $"series '{definition.Id}' has an unknown candidate source";
-        }
-
-        if (!Enum.IsDefined(typeof(SeriesSelectionRule), definition.SelectionRule)
-            || definition.SelectionRule != SeriesSelectionRule.Random)
-        {
-            return $"series '{definition.Id}' uses a selection rule that is not supported in this release (only Random is supported)";
-        }
-
-        if (!Enum.IsDefined(typeof(SeriesPresentationRule), definition.PresentationRule)
-            || definition.PresentationRule != SeriesPresentationRule.OncePerDisplay)
-        {
-            return $"series '{definition.Id}' uses a presentation rule that is not supported in this release (only OncePerDisplay is supported)";
-        }
-
-        return null;
     }
 
     private void LoadSelections(Dictionary<DisplayPosition, string> configuredSelections)
@@ -746,6 +703,7 @@ public sealed class BackgroundSeriesRuntime
                 bool sameIdSeen = false;
                 bool wrongPositionSeen = false;
                 bool ineligibleSeen = false;
+                bool eligibleSeen = false;
                 foreach (BackgroundSeriesCatalogEntry entry in catalog)
                 {
                     if (!string.Equals(entry.Id, raw, StringComparison.Ordinal))
@@ -775,13 +733,14 @@ public sealed class BackgroundSeriesRuntime
                         pool.Add(new Candidate(raw, false));
                     }
 
+                    eligibleSeen = true;
                     sameIdSeen = false;
                     wrongPositionSeen = false;
                     ineligibleSeen = false;
                     break;
                 }
 
-                if (sameIdSeen)
+                if (sameIdSeen || !eligibleSeen)
                 {
                     string reason = wrongPositionSeen
                         ? "targets a different display position"

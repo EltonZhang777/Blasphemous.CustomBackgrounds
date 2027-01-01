@@ -191,7 +191,7 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
             selections = owner.config?.selections
         });
         _runtime = new BackgroundSeriesRuntime(
-            new BackgroundSeriesDefinition[0],
+            BackgroundRegister.SealRegisteredSeries(),
             configJson,
             new MainMenuSeriesClock(),
             new MainMenuSeriesRandom(),
