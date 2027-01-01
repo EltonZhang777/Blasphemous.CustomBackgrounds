@@ -290,8 +290,11 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
 
     internal void OnLeaveMenuScene()
     {
+        // The game keeps its main-menu object while a game level is loaded. Only hide the
+        // presentation here; retaining the binding lets the watcher's next OnEnable reopen this
+        // position, redraw a persisted series, and keep selector navigation working without
+        // another NewMainMenu.Awake. Destruction or a new Awake replaces the binding explicitly.
         HideManagedPresentation();
-        DetachCurrentMenu();
     }
 
     internal void Tick()
