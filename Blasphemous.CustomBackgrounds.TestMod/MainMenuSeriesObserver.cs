@@ -6,14 +6,16 @@ using System.Text;
 namespace Blasphemous.CustomBackgrounds.TestMod;
 
 /// <summary>
-/// Read-only real-game observation harness. It reads the main mod's public main-menu series
-/// queries and reports availability, selection, presentation and post-launch restoration.
+/// Read-only real-game observation harness. It reads the main mod's public main-menu and loading
+/// series queries and reports availability, selection, presentation and post-launch restoration.
 /// It never supplies choices, time, randomness, presentation, or expected results.
 /// </summary>
 internal sealed class MainMenuSeriesObserver
 {
     private string? _lastAvailability;
+    private string? _lastLoadingAvailability;
     private string? _lastState;
+    private string? _lastLoadingState;
     private bool _scenarioDeclared;
 
     internal void Observe()
@@ -32,13 +34,11 @@ internal sealed class MainMenuSeriesObserver
             return;
         }
 
-        BackgroundSeriesState state = product.MainMenuSeriesState;
-
         string availability = DescribeAvailability(entries);
         if (!string.Equals(availability, _lastAvailability, System.StringComparison.Ordinal))
         {
             _lastAvailability = availability;
-            ModLog.Info("[SERIES_OBSERVED] available " + availability);
+            ModLog.Info("[SERIES_OBSERVED] available position=MainMenu " + availability);
             if (!_scenarioDeclared)
             {
                 _scenarioDeclared = true;
@@ -46,16 +46,41 @@ internal sealed class MainMenuSeriesObserver
             }
         }
 
-        string selection = DescribeState(state);
-        if (!string.Equals(selection, _lastState, System.StringComparison.Ordinal))
+        ObserveState(product, DisplayPosition.MainMenu, "selection", ref _lastState);
+        ObserveLoading(product);
+    }
+
+    private void ObserveLoading(
+        global::Blasphemous.CustomBackgrounds.CustomBackgrounds product)
+    {
+        IList<BackgroundSeriesEntry> entries =
+            product.GetAvailableBackgroundSeriesEntries(DisplayPosition.Loading);
+        string availability = DescribeAvailability(entries);
+        if (!string.Equals(availability, _lastLoadingAvailability, System.StringComparison.Ordinal))
         {
-            string previous = _lastState ?? "<initial-ordinary>";
-            _lastState = selection;
-            ModLog.Info("[SERIES_OBSERVED] selection " + selection + " | previous=" + previous);
+            _lastLoadingAvailability = availability;
+            ModLog.Info("[SERIES_OBSERVED] loading.available " + availability);
+        }
+
+        ObserveState(product, DisplayPosition.Loading, "loading.selection", ref _lastLoadingState);
+    }
+
+    private static void ObserveState(
+        global::Blasphemous.CustomBackgrounds.CustomBackgrounds product,
+        DisplayPosition position,
+        string prefix,
+        ref string? lastState)
+    {
+        string selection = DescribeState(product.GetBackgroundSeriesState(position));
+        if (!string.Equals(selection, lastState, System.StringComparison.Ordinal))
+        {
+            string previous = lastState ?? "<initial-ordinary>";
+            lastState = selection;
+            ModLog.Info("[SERIES_OBSERVED] " + prefix + " " + selection + " | previous=" + previous);
         }
     }
 
-    private static string DescribeAvailability(IList<BackgroundSeriesEntry> entries)
+    internal static string DescribeAvailability(IList<BackgroundSeriesEntry> entries)
     {
         StringBuilder builder = new();
         builder.Append("count=").Append(entries.Count);
@@ -68,12 +93,13 @@ internal sealed class MainMenuSeriesObserver
         return builder.ToString();
     }
 
-    private static string DescribeState(BackgroundSeriesState state)
+    internal static string DescribeState(BackgroundSeriesState state)
     {
         return "position=" + state.Position
             + " effective=" + (state.EffectiveSeriesId ?? "<ordinary>")
             + " usable=" + state.Usable
             + " active=" + state.Active
-            + " displayed=" + (state.DisplayedCandidateId ?? "<none>");
+            + " displayed=" + (state.DisplayedCandidateId ?? "<none>")
+            + " original=" + state.DisplayedCandidateIsOriginal;
     }
 }

@@ -1,0 +1,17 @@
+{
+  "name": "series_loading_fixture_b",
+  "textColor": "#ffd11a",
+  "fileName": "git_gud.png",
+  "localization": {
+    "en": "Kytarra Loading Fixture B"
+  },
+  "spriteType": "Static",
+  "fitType": "FitScreenRatio",
+  "acquisitionType": "OnInitialize",
+  "activeFlag": "custom_backgrounds_series_fixture_conditional",
+  "blocksVanillaCounterpart": true,
+  "disablesVanillaCounterpart": true,
+  "spriteImportInfo": {
+    "PixelsPerUnit": 12
+  }
+}

@@ -337,13 +337,15 @@ public sealed class BackgroundSeriesState
         string effectiveSeriesId,
         bool usable,
         bool active,
-        string displayedCandidateId)
+        string displayedCandidateId,
+        bool displayedCandidateIsOriginal = false)
     {
         Position = position;
         EffectiveSeriesId = effectiveSeriesId;
         Usable = usable;
         Active = active;
         DisplayedCandidateId = displayedCandidateId;
+        DisplayedCandidateIsOriginal = active && displayedCandidateIsOriginal;
     }
 
     /// <summary>The queried position.</summary>
@@ -360,6 +362,12 @@ public sealed class BackgroundSeriesState
 
     /// <summary>The managed candidate identifier, or null when no managed visual is displayed.</summary>
     public string DisplayedCandidateId { get; }
+
+    /// <summary>
+    /// Whether the displayed managed candidate is a game original rather than a registered mod asset.
+    /// Always false while no managed candidate is active.
+    /// </summary>
+    public bool DisplayedCandidateIsOriginal { get; }
 }
 
 /// <summary>

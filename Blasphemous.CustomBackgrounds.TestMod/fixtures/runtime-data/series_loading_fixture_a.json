@@ -1,0 +1,17 @@
+{
+  "name": "series_loading_fixture_a",
+  "textColor": "#ffd11a",
+  "fileName": "test_static.png",
+  "localization": {
+    "en": "Kytarra Loading Fixture A"
+  },
+  "spriteType": "Static",
+  "fitType": "FitScreenRatio",
+  "acquisitionType": "OnInitialize",
+  "activeFlag": "custom_backgrounds_series_fixture_conditional",
+  "blocksVanillaCounterpart": true,
+  "disablesVanillaCounterpart": true,
+  "spriteImportInfo": {
+    "PixelsPerUnit": 12
+  }
+}

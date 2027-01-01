@@ -4,7 +4,9 @@ using Blasphemous.CustomBackgrounds.Persistence;
 using Blasphemous.CustomBackgrounds.Series;
 using Blasphemous.ModdingAPI;
 using Framework.Managers;
+using Gameplay.UI;
 using Gameplay.UI.Others.MenuLogic;
+using HarmonyLib;
 using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
@@ -172,8 +174,13 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
     private readonly MainMenuBackRecovery _backRecovery;
     private NewMainMenu _menu;
     private MainMenuSeriesVisibilityWatcher _watcher;
+    private LoadingScreenLifetimeWatcher _loadingWatcher;
+    private GameObject _loadingScreen;
     private bool _visible;
+    private bool _loadingVisible;
+    private bool _managedLoadingDisplayed;
     private bool _shutDown;
+    private bool _loadingWatcherUnavailableReported;
     private int _ordinaryRestoreSuppressionDepth;
     private bool _ordinaryOnlyAfterBack;
 
@@ -201,7 +208,17 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
             new GlobalSaveBackgroundSeriesStore(owner));
     }
 
-    internal BackgroundSeriesState State => _runtime.GetState(DisplayPosition.MainMenu);
+    internal BackgroundSeriesState GetState(DisplayPosition position)
+    {
+        return _runtime.GetState(position);
+    }
+
+    internal IList<BackgroundSeriesEntry> GetAvailableEntries(DisplayPosition position)
+    {
+        return _runtime.GetAvailableSeriesEntries(position);
+    }
+
+    internal BackgroundSeriesState State => GetState(DisplayPosition.MainMenu);
 
     internal IList<BackgroundSeriesEntry> AvailableEntries =>
         _runtime.GetAvailableSeriesEntries(DisplayPosition.MainMenu);
@@ -307,6 +324,13 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
         try
         {
             _runtime.Tick();
+            if (_loadingVisible
+                && _managedLoadingDisplayed
+                && !_runtime.GetState(DisplayPosition.Loading).Active)
+            {
+                ApplyOrdinaryLoadingPresentation();
+            }
+
             if (_menu == null || !_visible)
             {
                 return;
@@ -338,11 +362,29 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
             return;
         }
 
+        bool restoreLoading = _loadingVisible;
         _shutDown = true;
         _visible = false;
+        _loadingVisible = false;
+        _managedLoadingDisplayed = false;
+        ReleaseLoadingWatcher();
         // Unity may be destroying the native hierarchy already. The runtime still ends every
-        // managed lifetime, but its RestoreOrdinary output must not touch native objects here.
+        // managed lifetime. Its main-menu RestoreOrdinary output must not touch native menu
+        // objects here, but a loading background that was owning the screen is handed back to
+        // ordinary behavior explicitly and best-effort before the plugin detaches.
         WithoutOrdinaryRestore(() => _runtime.Shutdown());
+        if (restoreLoading)
+        {
+            try
+            {
+                ApplyOrdinaryLoadingPresentation();
+            }
+            catch (Exception exception)
+            {
+                _diagnostics.Error($"Background series could not restore ordinary loading visuals during teardown: {exception.Message}");
+            }
+        }
+
         DetachCurrentMenu();
     }
 
@@ -354,6 +396,27 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
     /// ordinary presentation is restored while that remembered choice stays in shared state.
     /// </summary>
     internal bool SelectSeriesFromSelector(string seriesId)
+    {
+        bool accepted = TrySetBackgroundSeries(DisplayPosition.MainMenu, seriesId);
+        return accepted && _visible && State.Active;
+    }
+
+    internal bool TrySetBackgroundSeries(DisplayPosition position, string seriesId)
+    {
+        if (position == DisplayPosition.MainMenu)
+        {
+            return TrySetMainMenuSeries(seriesId);
+        }
+
+        return _runtime.TrySetSeries(position, seriesId);
+    }
+
+    internal bool ClearBackgroundSeries(DisplayPosition position)
+    {
+        return _runtime.ClearSeries(position);
+    }
+
+    private bool TrySetMainMenuSeries(string seriesId)
     {
         if (!_runtime.TrySetSeries(DisplayPosition.MainMenu, seriesId))
         {
@@ -377,7 +440,7 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
         BackgroundSeriesState state = State;
         if (!_visible)
         {
-            return false;
+            return true;
         }
 
         if (!state.Active)
@@ -393,6 +456,193 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
         }
 
         return true;
+    }
+
+    /// <summary>Begins one real loading-screen appearance before the native ShowLoad body runs.</summary>
+    internal void OnLoadingShown(UIController ui)
+    {
+        if (_shutDown)
+        {
+            return;
+        }
+
+        EnsureLoadingWatcher(ui);
+        _loadingVisible = true;
+        try
+        {
+            _runtime.OnPositionShown(DisplayPosition.Loading);
+        }
+        catch (Exception exception)
+        {
+            _diagnostics.Error($"Background series could not begin loading presentation: {exception.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Repairs the native ShowLoad body's layer operations. This replays the same already-drawn
+    /// candidate (without another draw), or installs legacy ordinary loading presentation.
+    /// </summary>
+    internal void OnLoadingAfterNativeShow()
+    {
+        if (_shutDown || !_loadingVisible)
+        {
+            return;
+        }
+
+        try
+        {
+            if (_runtime.ReapplyCurrentPresentation(DisplayPosition.Loading))
+            {
+                return;
+            }
+        }
+        catch (Exception exception)
+        {
+            _diagnostics.Error($"Background series could not repair loading presentation: {exception.Message}");
+        }
+
+        if (!_shutDown && _loadingVisible)
+        {
+            try
+            {
+                ApplyOrdinaryLoadingPresentation();
+            }
+            catch (Exception exception)
+            {
+                _diagnostics.Error($"Background series could not install ordinary loading presentation after the native show: {exception.Message}");
+            }
+        }
+    }
+
+    /// <summary>Ends the loading appearance and releases managed ownership without repainting hidden UI.</summary>
+    internal void OnLoadingHidden()
+    {
+        _loadingVisible = false;
+        _managedLoadingDisplayed = false;
+        try
+        {
+            _runtime.OnPositionHidden(DisplayPosition.Loading);
+        }
+        catch (Exception exception)
+        {
+            _diagnostics.Error($"Background series could not end loading presentation: {exception.Message}");
+        }
+    }
+
+    internal void OnLoadingWatcherDisabled(LoadingScreenLifetimeWatcher watcher)
+    {
+        if (!ReferenceEquals(watcher, _loadingWatcher))
+        {
+            return;
+        }
+
+        ForgetLoadingPresentation();
+    }
+
+    internal void OnLoadingWatcherDestroyed(LoadingScreenLifetimeWatcher watcher)
+    {
+        if (!ReferenceEquals(watcher, _loadingWatcher))
+        {
+            return;
+        }
+
+        _loadingWatcher = null;
+        _loadingScreen = null;
+        ForgetLoadingPresentation();
+    }
+
+    private void ForgetLoadingPresentation()
+    {
+        _loadingVisible = false;
+        _managedLoadingDisplayed = false;
+        if (_shutDown)
+        {
+            return;
+        }
+
+        try
+        {
+            // Do not repaint a loading hierarchy that is being disabled or destroyed. The
+            // adapter's hidden path only releases runtime ownership and reusable draw memory.
+            _runtime.OnPositionHidden(DisplayPosition.Loading);
+        }
+        catch (Exception exception)
+        {
+            _diagnostics.Error($"Background series could not release a concealed or destroyed loading screen: {exception.Message}");
+        }
+    }
+
+    private void EnsureLoadingWatcher(UIController ui)
+    {
+        GameObject root = ResolveLoadingRoot(ui);
+        if (root == null)
+        {
+            if (!_loadingWatcherUnavailableReported)
+            {
+                _loadingWatcherUnavailableReported = true;
+                _diagnostics.Warn("Background series could not locate the native loading screen root for lifetime observation.");
+            }
+
+            return;
+        }
+
+        if (_loadingWatcher != null && ReferenceEquals(root, _loadingScreen))
+        {
+            return;
+        }
+
+        ReleaseLoadingWatcher();
+        _loadingScreen = root;
+        _loadingWatcher = root.AddComponent<LoadingScreenLifetimeWatcher>();
+        _loadingWatcher.Controller = this;
+    }
+
+    private void ReleaseLoadingWatcher()
+    {
+        LoadingScreenLifetimeWatcher watcher = _loadingWatcher;
+        _loadingWatcher = null;
+        _loadingScreen = null;
+        if (watcher == null)
+        {
+            return;
+        }
+
+        watcher.Controller = null;
+        UnityEngine.Object.Destroy(watcher);
+    }
+
+    private GameObject ResolveLoadingRoot(UIController ui)
+    {
+        if (ui == null)
+        {
+            return null;
+        }
+
+        try
+        {
+            // UIController.loadWidget is the native regular-loading root used by ShowLoad.
+            System.Reflection.FieldInfo field = AccessTools.Field(typeof(UIController), "loadWidget");
+            GameObject root = field == null ? null : field.GetValue(ui) as GameObject;
+            if (root != null)
+            {
+                return root;
+            }
+        }
+        catch (Exception exception)
+        {
+            _diagnostics.Error($"Background series could not inspect the native loading root: {exception.Message}");
+        }
+
+        try
+        {
+            Transform nested = ui.transform.Find("Content/UI_LOADING");
+            return nested == null ? GameObject.Find("Game UI/Content/UI_LOADING") : nested.gameObject;
+        }
+        catch (Exception exception)
+        {
+            _diagnostics.Error($"Background series could not locate the native loading hierarchy: {exception.Message}");
+            return null;
+        }
     }
 
     /// <summary>
@@ -603,6 +853,12 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
             throw new ArgumentNullException(nameof(instruction));
         }
 
+        if (instruction.Position == DisplayPosition.Loading)
+        {
+            ApplyLoading(instruction);
+            return;
+        }
+
         if (instruction.Position != DisplayPosition.MainMenu)
         {
             throw new NotSupportedException($"No production presentation adapter is installed for {instruction.Position}.");
@@ -634,6 +890,171 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
         else
         {
             ShowModDirect(instruction, _menu);
+        }
+    }
+
+    private void ApplyLoading(BackgroundSeriesDisplayInstruction instruction)
+    {
+        if (instruction.Action == BackgroundSeriesDisplayAction.RestoreOrdinary)
+        {
+            _managedLoadingDisplayed = false;
+            if (!_shutDown && _loadingVisible)
+            {
+                ApplyOrdinaryLoadingPresentation();
+            }
+
+            return;
+        }
+
+        if (instruction.Action != BackgroundSeriesDisplayAction.ShowDirect
+            || !_loadingVisible
+            || _shutDown)
+        {
+            throw new InvalidOperationException("A direct series presentation requires a visible loading screen.");
+        }
+
+        if (instruction.IsOriginal)
+        {
+            if (!string.Equals(instruction.CandidateId, BackgroundCandidateIds.VanillaLoading, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException($"'{instruction.CandidateId}' is not the loading-screen original.");
+            }
+
+            HideAllLoadingMods();
+            PatchController.SetVanillaCounterpartActive<LoadingBackground>(true);
+            _managedLoadingDisplayed = true;
+            return;
+        }
+
+        LoadingBackground target = null;
+        foreach (LoadingBackground background in BackgroundRegister.LoadingBackgrounds)
+        {
+            if (background != null
+                && background.info != null
+                && background.isUnlocked
+                && background.HasValidLoadedAsset
+                && string.Equals(background.info.name, instruction.CandidateId, StringComparison.Ordinal))
+            {
+                target = background;
+                break;
+            }
+        }
+
+        if (target == null)
+        {
+            throw new InvalidOperationException($"Registered loading background '{instruction.CandidateId}' is not available for direct presentation.");
+        }
+
+        HideAllLoadingMods();
+        PatchController.SetVanillaCounterpartActive<LoadingBackground>(!target.info.disablesVanillaCounterpart);
+        target.SetActive(true);
+        _managedLoadingDisplayed = true;
+    }
+
+    private void ApplyOrdinaryLoadingPresentation()
+    {
+        bool successfullyActivatedDisabler = false;
+        try
+        {
+            bool suppressNative = false;
+            List<LoadingBackground> active = new();
+            foreach (LoadingBackground background in BackgroundRegister.LoadingBackgrounds)
+            {
+                if (background == null || background.info == null)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    background.SetActive(false);
+                }
+                catch (Exception exception)
+                {
+                    _diagnostics.Error($"Background series ordinary loading restore could not hide a mod background: {exception.Message}");
+                }
+
+                bool conditionallyActive = false;
+                try
+                {
+                    conditionallyActive = background.isUnlocked && Core.Events.GetFlag(background.info.activeFlag);
+                }
+                catch (Exception exception)
+                {
+                    _diagnostics.Error($"Background series ordinary loading restore could not read a conditional background flag: {exception.Message}");
+                }
+
+                if (conditionallyActive)
+                {
+                    active.Add(background);
+                    suppressNative |= background.info.disablesVanillaCounterpart;
+                }
+            }
+
+            TrySetLoadingVanillaCounterpart(true);
+            if (active.Count > 1)
+            {
+                _diagnostics.Warn("More than one LoadingBackgrounds are active simultaneously!");
+            }
+
+            if (suppressNative)
+            {
+                TrySetLoadingVanillaCounterpart(false);
+            }
+
+            foreach (LoadingBackground background in active)
+            {
+                try
+                {
+                    background.SetActive(true);
+                    successfullyActivatedDisabler |= background.info.disablesVanillaCounterpart;
+                }
+                catch (Exception exception)
+                {
+                    _diagnostics.Error($"Background series ordinary loading restore could not activate a conditional mod background: {exception.Message}");
+                    try
+                    {
+                        background.SetActive(false);
+                    }
+                    catch (Exception rollbackException)
+                    {
+                        _diagnostics.Error($"Background series ordinary loading restore could not roll back a partially activated conditional background: {rollbackException.Message}");
+                    }
+                }
+            }
+        }
+        catch (Exception exception)
+        {
+            _diagnostics.Error($"Background series could not complete ordinary loading restoration: {exception.Message}");
+        }
+        finally
+        {
+            // Native must remain available unless an ordinary disabling layer actually became active.
+            TrySetLoadingVanillaCounterpart(!successfullyActivatedDisabler);
+            _managedLoadingDisplayed = false;
+        }
+    }
+
+    private void TrySetLoadingVanillaCounterpart(bool active)
+    {
+        try
+        {
+            PatchController.SetVanillaCounterpartActive<LoadingBackground>(active);
+        }
+        catch (Exception exception)
+        {
+            _diagnostics.Error($"Background series could not update the native loading background layer: {exception.Message}");
+        }
+    }
+
+    private static void HideAllLoadingMods()
+    {
+        foreach (LoadingBackground background in BackgroundRegister.LoadingBackgrounds)
+        {
+            if (background != null)
+            {
+                background.SetActive(false);
+            }
         }
     }
 
@@ -1141,5 +1562,24 @@ internal sealed class MainMenuSeriesVisibilityWatcher : MonoBehaviour
     private void OnDestroy()
     {
         Controller?.OnWatcherDestroyed(this);
+    }
+}
+
+/// <summary>
+/// Observes the native loading root. Concealing or destroying that hierarchy without a matching
+/// ShowLoad(false) call must release runtime ownership just as an explicit native hide does.
+/// </summary>
+internal sealed class LoadingScreenLifetimeWatcher : MonoBehaviour
+{
+    internal MainMenuBackgroundSeriesController Controller;
+
+    private void OnDisable()
+    {
+        Controller?.OnLoadingWatcherDisabled(this);
+    }
+
+    private void OnDestroy()
+    {
+        Controller?.OnLoadingWatcherDestroyed(this);
     }
 }

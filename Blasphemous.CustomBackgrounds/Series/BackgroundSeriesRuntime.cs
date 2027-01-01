@@ -183,7 +183,8 @@ public sealed class BackgroundSeriesRuntime
             state.EffectiveId,
             usable,
             state.DisplayedCandidateId != null,
-            state.DisplayedCandidateId);
+            state.DisplayedCandidateId,
+            state.DisplayedCandidateIsOriginal);
     }
 
     /// <summary>

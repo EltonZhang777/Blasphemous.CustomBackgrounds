@@ -1,6 +1,6 @@
 # Blasphemous.CustomBackgrounds
 
-Custom Backgrounds is a nested `net35` Blasphemous Mod with self-contained packaging, explicit opt-in game deployment, a companion in-game Test Mod, an intentionally empty `net48` xUnit host, and GitHub Actions for validation, tag-driven draft releases, optional NuGet trusted publishing, and Discord release notifications that require a configured `WEBHOOK_URL`.
+Custom Backgrounds is a nested `net35` Blasphemous Mod with self-contained packaging, explicit opt-in game deployment, a companion in-game Test Mod, a `net48` xUnit runtime-test host, and GitHub Actions for validation, tag-driven draft releases, optional NuGet trusted publishing, and Discord release notifications that require a configured `WEBHOOK_URL`.
 
 The repository retains its nested product layout and identity. Its CI and editor settings align with the reviewed [Blasphemous.LevelFrameworkExtended PR #135](https://github.com/EltonZhang777/Blasphemous.LevelFrameworkExtended/pull/135/changes), except that Discord publication follows `Blasphemous.EditorMode` as described below. This README describes the current behavior in this repository. For the original migration boundaries and CI revision history, see [ADR-0001](docs/adr/0001-template-baseline-migration-boundaries.md). For the companion Test Mod, the move to Modding API 3.0.1, and its persistence consequences, see [ADR-0002](docs/adr/0002-test-mod-and-modding-api-3-persistence.md). For local commands, exact snapshots, and unexecuted operations, see the [verification evidence](docs/verification/2026-12-23-test-mod-modding-api-3.md) and the historical [acceptance matrix](docs/verification/acceptance-matrix.md).
 
@@ -23,10 +23,13 @@ Blasphemous.CustomBackgrounds/                  nested net35 Mod project
 Blasphemous.CustomBackgrounds.TestMod/          sibling net35 in-game Test Mod
   Blasphemous.CustomBackgrounds.TestMod.csproj
   Main.cs                                        BepInEx entry point and startup marker
-  TestMod.cs                                     empty BlasMod subclass
+  TestMod.cs                                     main-mod fixture registration and per-frame observation hookup
+  SeriesApiControls.cs                           operator-only Control+number calls into the public selection API
+  MainMenuSeriesFixtures.cs                      real menu/loading backgrounds and two code-owned fixtures
+  MainMenuSeriesObserver.cs                      read-only public-state and availability markers
   ModInfo.cs                                     Test Mod identity constants
   TargetProjectReference.props                   reference to the main Mod project
-Blasphemous.CustomBackgrounds.Tests/            adjacent net48 xUnit host (intentionally empty, not the in-game Test Mod)
+Blasphemous.CustomBackgrounds.Tests/            adjacent net48 xUnit host (deterministic tests, not the in-game Test Mod)
 resources/
   data/Custom Backgrounds/                       tracked runtime resources
   localization/Custom Backgrounds.txt
@@ -51,7 +54,7 @@ This revision intentionally changes the main Mod's runtime dependencies and pers
 
 ## Companion in-game Test Mod
 
-`Blasphemous.CustomBackgrounds.TestMod` is an intentionally empty runtime probe built alongside the main Mod. It follows the sibling `TestMod` arrangement used by `Blasphemous.NewbieEltonLibs.TestMod` and the packaging conventions of the Blasphemous 1 template. Its identity is:
+`Blasphemous.CustomBackgrounds.TestMod` is a separate operator-controlled real-game verification plugin built alongside the main Mod. Its identity is:
 
 | Field | Value |
 | --- | --- |
@@ -60,9 +63,55 @@ This revision intentionally changes the main Mod's runtime dependencies and pers
 | Author | `NewbieElton` |
 | Version | `0.1.0` |
 
-Its `Main` class is a BepInEx `BaseUnityPlugin` with `[BepInPlugin(ModInfo.ModId, ModInfo.ModName, ModInfo.ModVersion)]` and `[BepInDependency("Blasphemous.ModdingAPI", "3.0.1")]`. `Start` constructs the empty `TestMod : BlasMod` subclass and emits one informational log line, `[Blasphemous.CustomBackgrounds.TestMod] STARTUP_READY`. The project adds no commands, event handlers, resources, localized text, UI, gameplay logic, patches, or calls to the main Mod's background APIs; the inherited framework base is its only registration. The probe is separate from `Blasphemous.CustomBackgrounds.Tests`: that xUnit project still discovers zero tests, whereas this plugin is loaded by the real game.
+Its `Main` class is a BepInEx `BaseUnityPlugin` with `[BepInPlugin(ModInfo.ModId, ModInfo.ModName, ModInfo.ModVersion)]` and `[BepInDependency("Blasphemous.ModdingAPI", "3.0.1")]`. `Start` constructs `TestMod : BlasMod` and emits `[STARTUP_READY]`. During service registration the plugin registers two real main-menu fixtures, two real loading fixtures, two code-owned series, and read-only observers plus operator-only keyboard controls for the public API. The plugin supplies no product selection, presentation, persistence, clock, or random rules. It is not loaded by xUnit.
 
-The Test Mod references the main project through `TargetProjectReference.props`, so building the solution builds both plugins. Its own `PackageVerificationMod` target stages both built assemblies and writes `Blasphemous.CustomBackgrounds.TestMod/publish/Blasphemous.CustomBackgrounds.TestMod.zip`. That archive is the complete in-game verification artifact: exactly `plugins/Blasphemous.CustomBackgrounds.TestMod.dll` and `plugins/CustomBackgrounds.dll`. It excludes the main Mod's resources, localization, config, and xUnit host. Staging uses a unique per-build directory under the Test Mod's `obj/package/` build intermediates, and `publish/` receives only the ZIP; there is no expanded Test Mod publish directory.
+The Test Mod references the main project through `TargetProjectReference.props`, so building the solution builds both plugins. Its own `PackageVerificationMod` target stages both built assemblies and writes `Blasphemous.CustomBackgrounds.TestMod/publish/Blasphemous.CustomBackgrounds.TestMod.zip`. The archive contains exactly `plugins/Blasphemous.CustomBackgrounds.TestMod.dll`, `plugins/CustomBackgrounds.dll`, the four main/loading fixture JSON files, and the two existing PNG assets under `data/Custom Backgrounds Test Mod/` (eight entries). It excludes the main Mod's resources, localization, config, player fixture profiles, and xUnit host. Staging uses a unique per-build directory under the Test Mod's `obj/package/` build intermediates, and `publish/` receives only the ZIP; there is no expanded Test Mod publish directory.
+
+The [Test Mod operator runbook](Blasphemous.CustomBackgrounds.TestMod/README.md) documents the fixture profiles, Control+number API controls, observation markers, and real-game steps for both main-menu and loading positions. Its markers are supporting observations only; the operator must record actual screens, immediate cleanup, config bytes, persistence across real restarts, and any missed visual check.
+
+## Background series configuration and public API
+
+Authored player configuration can define immutable series and select a non-menu series by stable ID. Built-in IDs are `builtin.random-vanilla`, `builtin.random-mod`, and `builtin.random-all`. Mods can register code-owned definitions into `<BackgroundRegister>` during service registration through the `RegisterBackgroundSeries` extension on their `ModServiceProvider`; such definitions never belong to the player configuration. At the Loading position the native original is `vanilla.loading`: it is the real candidate for Vanilla Only and part of All, while Explicit lists contain only mod background IDs.
+
+```json
+{
+  "fadeDuration": 0.5,
+  "series": [
+    {
+      "id": "my.loading-pair",
+      "name": "My Loading Pair",
+      "candidates": "Explicit",
+      "explicitCandidates": [ "my_loading_a", "my_loading_b" ],
+      "selection": "Random",
+      "presentation": "OncePerDisplay"
+    }
+  ],
+  "selections": {
+    "loading": "my.loading-pair"
+  }
+}
+```
+
+Series definitions support `Explicit`, `ModOnly`, `VanillaOnly`, and `All` candidate sources plus Random/sequential and Once Per Display/timed fields as implemented by the parser. `selections` currently recognizes the configurable non-menu positions `loading`, `death`, `victory`, `arcadeIntro`, `arcadeLoading`, and `arcadeDeath`; only the MainMenu and Loading presentation adapters exist at this stage. Main-menu selection is driven by UI or API and persisted separately from legacy ordinary background choices. For a non-menu position, configuration and API update one newest persisted choice: unchanged raw configuration on restart does not override a newer API set or clear, while a changed or removed configured value replaces the saved choice. API calls never rewrite the authored configuration document.
+
+Callers use the running `CustomBackgrounds` instance (for example `Main.CustomBackgrounds`) and the public types in `Blasphemous.CustomBackgrounds.Series`:
+
+```csharp
+using Blasphemous.CustomBackgrounds.Series;
+
+CustomBackgrounds product = Main.CustomBackgrounds;
+BackgroundSeriesState before = product.GetBackgroundSeriesState(DisplayPosition.Loading);
+bool accepted = product.TrySetBackgroundSeries(DisplayPosition.Loading, "my.loading-pair");
+BackgroundSeriesState after = product.GetBackgroundSeriesState(DisplayPosition.Loading);
+bool cleared = product.ClearBackgroundSeries(DisplayPosition.Loading);
+```
+
+- `GetAvailableBackgroundSeriesEntries(position)` and the main-menu convenience query return only series with a currently nonempty eligible pool, in fixed built-in, registered, then player order. Queries never draw, select, or persist.
+- `GetBackgroundSeriesState(position)` reports the effective stable ID or ordinary mode, usability, current activity, the displayed managed candidate ID, and whether that displayed candidate is a native original.
+- `TrySetBackgroundSeries(position, seriesId)` accepts only a defined, currently usable series. Success updates the single persisted/displayed choice; asserting the same active series again is idempotent and does not redraw. Rejection (including persistence failure) leaves the effective and persisted choice unchanged.
+- `ClearBackgroundSeries(position)` is always accepted unless persistence fails, restores ordinary visuals immediately when visible, and persists ordinary as the newest choice even when already ordinary.
+
+The MainMenu and Loading adapters present resolved candidates directly, synchronize selector state where applicable, and restore ordinary behavior on clear, concealment, teardown, or loss of availability. Candidate draw progress is runtime-only and resets after a real restart; the stable remembered choice is persisted in the Mod's global save's `backgroundSeries` data alongside the unchanged legacy ordinary fields.
 
 ## Ordinary build, package outputs, and tests
 
@@ -81,15 +130,15 @@ An ordinary Release build of the solution produces both the main Mod package and
 | Expanded Mod package | `publish/CustomBackgrounds/` | The plugin and tracked runtime resources at package-relative paths. |
 | Mod archive | `publish/CustomBackgrounds.zip` | ZIP of those relative paths; one archive. |
 | Built plugin | `Blasphemous.CustomBackgrounds/bin/Release/CustomBackgrounds.dll` | Also copied into the package as `plugins/CustomBackgrounds.dll`. |
-| Built in-game Test Mod plugin | `Blasphemous.CustomBackgrounds.TestMod/bin/Release/Blasphemous.CustomBackgrounds.TestMod.dll` | The `net35` startup probe. It is not part of the main package or the xUnit host. |
-| In-game verification archive | `Blasphemous.CustomBackgrounds.TestMod/publish/Blasphemous.CustomBackgrounds.TestMod.zip` | Exactly two entries: `plugins/Blasphemous.CustomBackgrounds.TestMod.dll` and `plugins/CustomBackgrounds.dll`. |
+| Built in-game Test Mod plugin | `Blasphemous.CustomBackgrounds.TestMod/bin/Release/Blasphemous.CustomBackgrounds.TestMod.dll` | The independent `net35` verification plugin. It is not part of the main package or the xUnit host. |
+| In-game verification archive | `Blasphemous.CustomBackgrounds.TestMod/publish/Blasphemous.CustomBackgrounds.TestMod.zip` | Eight entries: both plugin DLLs plus the four fixture JSON files and two PNG assets in `data/Custom Backgrounds Test Mod/`. |
 | Ordinary NuGet side output | `Blasphemous.CustomBackgrounds/bin/Release/Blasphemous.CustomBackgrounds.1.1.0.nupkg` | `GeneratePackageOnBuild` remains enabled for ordinary local builds. This is not a GitHub release asset. |
 
 The main expanded package and ZIP each contain exactly 18 files: `plugins/CustomBackgrounds.dll`, `localization/Custom Backgrounds.txt`, and 16 tracked resources under `data/Custom Backgrounds/` (nine JSON files and seven PNG files). Neither includes examples, intermediates, XML documentation side files, the in-game Test Mod or its ZIP, tests, test assemblies, runners, or test-only dependencies. `Blasphemous.CustomBackgrounds/Packaging.targets` lists the runtime resources explicitly; adding a resource requires updating that manifest as well as tracking the file under `resources/`. Packaging restages the expanded output and rebuilds the ZIP, so stale files seeded there do not survive a rebuild.
 
 The ordinary NuGet package is the main library package: the Mod DLL and XML documentation under `lib/net35/`, plus NuGet metadata. It does not include the runtime resources or tests. The Test Mod disables package generation and is marked non-packable, so it contributes no NuGet artifact.
 
-`Blasphemous.CustomBackgrounds.Tests` targets `net48`, uses xUnit, references the real nested Mod project, and is explicitly non-packable. `dotnet test` starts the .NET Framework 4.8 host and exits successfully with **zero discovered product tests**. `No test is available` is the expected output. The empty suite checks that restore, build, project reference, and host startup work; it claims no product behavior coverage. Building the solution also compiles and packages the separate in-game Test Mod, but `dotnet test` does not launch the game or execute that plugin.
+`Blasphemous.CustomBackgrounds.Tests` targets `net48`, uses xUnit, references the real nested Mod project, and is explicitly non-packable. `dotnet test` starts the .NET Framework 4.8 host and runs deterministic tests through the series runtime seam (134 cases after #25). They cover definition/registration validation, selection and availability, exact presentation instructions, ordinary precedence and fallback, global/last-choice reconciliation, legacy save compatibility, failures, per-position state, and immediate cleanup without Unity or Test Mod. Building the solution also compiles and packages the separate in-game Test Mod, but `dotnet test` never launches the game or exercises real native presentation; only an operator-run real game can accept those claims.
 
 ## Slot persistence under Modding API 3.0.1
 
@@ -101,7 +150,7 @@ Modding API 3.0.1 no longer contains the `IPersistentMod` contract used by the p
 
 This is a storage-contract change, not merely a rename. The 2.4.1 interface invoked a Mod's `SaveGame`, `LoadGame`, and `ResetGame` methods around data handed to the game's native persistence. In 3.0.1 the framework serializes the payload returned through `SaveSlot` itself in its dedicated modded slot save. No conversion bridge from the earlier native payload layout to that storage was added in this revision. Compatibility with slots written through the old API is therefore unverified and not promised; retain or back up existing saves before testing a migration. The real-game check in this revision proved startup loading only, not a save/load/reset round trip.
 
-The main Mod's existing manual global data is separate and was not moved to `IGlobalPersistentMod`. `Blasphemous.CustomBackgrounds.Persistence.GlobalSaveData` is still the Mod's own class, and `BackgroundSaveData.json` is still read and written by the Mod under `content/Custom Backgrounds/` with the same two serialized fields. The `GlobalSaveData` and `SlotSaveData` aliases in `CustomBackgrounds.cs` only resolve the name collision with the framework types. Existing main-Mod behavior that discards names not present in its background registry is unchanged: on the real verification profile the existing file was rewritten with an empty selection and no unlocks, then restored from backup. That observation is why the profile backup is material; it is not evidence of save migration.
+The main Mod's existing manual global data is separate and was not moved to `IGlobalPersistentMod`. `Blasphemous.CustomBackgrounds.Persistence.GlobalSaveData` is still the Mod's own class, and `BackgroundSaveData.json` is still read and written by the Mod under `content/Custom Backgrounds/` with the legacy `currentModMainMenuBg` and `unlockedBackgrounds` fields plus the added `backgroundSeries` managed-choice data. The `GlobalSaveData` and `SlotSaveData` aliases in `CustomBackgrounds.cs` only resolve the name collision with the framework types. Legacy saves without `backgroundSeries` load as ordinary series mode while preserving legacy fields. Earlier verification observed main-Mod behavior rewriting unknown names to an empty selection and no unlocks; that is why profile backups remain material and is not evidence of slot-save migration.
 
 ## Formatting and read-only checks
 
@@ -119,7 +168,7 @@ dotnet format .\Blasphemous.CustomBackgrounds.sln style --severity warn --verify
 - `scripts/check-crlf.ps1` is also the upstream file byte-for-byte. It reads every tracked `*.cs` file returned by `git ls-files`, detects either bare LF or bare CR, prints offending paths under `Non-CRLF tracked C# files:` and exits 1 on a violation, and exits 0 with `All tracked C# files use CRLF.` on success. It never writes files.
 - Both `dotnet format` commands use `--verify-no-changes`. They fail if formatting or warning-level style changes are needed instead of rewriting the checkout. The validation workflows do not pass `--no-restore` to these commands; each formatting job restores in its own preceding step.
 
-The root `NuGet.Config` and the nested Mod `NuGet.Config` register the same HTTPS BepInEx package source, so a clean Windows runner can restore both Mod projects, the empty xUnit host, and their transitive dependencies.
+The root `NuGet.Config` and the nested Mod `NuGet.Config` register the same HTTPS BepInEx package source, so a clean Windows runner can restore both Mod projects, the xUnit host, and their transitive dependencies.
 
 ## Explicit deployment to a game directory
 

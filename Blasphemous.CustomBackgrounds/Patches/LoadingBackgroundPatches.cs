@@ -1,4 +1,4 @@
-﻿using Blasphemous.CustomBackgrounds.Components.Backgrounds;
+using Blasphemous.CustomBackgrounds.Components.Backgrounds;
 using Blasphemous.ModdingAPI;
 using Framework.Managers;
 using Gameplay.UI;
@@ -49,8 +49,10 @@ class UIController_ShowLoad_ShowModLoadingBackground_Patch
         }
         else  // main-game loading screen
         {
+            MainMenu.MainMenuBackgroundSeriesController controller = Main.CustomBackgrounds?.MainMenuSeries;
             if (!show) // loading screen is being deactivated by game
             {
+                controller?.OnLoadingHidden();
                 // disable all mod loading backgrounds on close, re-enabling vanilla
                 BackgroundRegister.LoadingBackgrounds.SelectUnlocked(true).ToList().ForEach(x => x.SetActive(false));
                 PatchController.SetVanillaCounterpartActive<LoadingBackground>(true);
@@ -58,6 +60,12 @@ class UIController_ShowLoad_ShowModLoadingBackground_Patch
             }
             else // loading screen is being activated by game
             {
+                if (controller != null)
+                {
+                    controller.OnLoadingShown(__instance);
+                    return;
+                }
+
                 List<LoadingBackground> activeBackgrounds = BackgroundRegister.LoadingBackgrounds.SelectUnlocked(true).ToList().Where(x => Core.Events.GetFlag(x.info.activeFlag)).ToList();
 
                 if (activeBackgrounds.Count == 0)
@@ -76,5 +84,15 @@ class UIController_ShowLoad_ShowModLoadingBackground_Patch
                 activeBackgrounds.ForEach(x => x.SetActive(true));
             }
         }
+    }
+
+    public static void Postfix(bool show)
+    {
+        if (!show || Core.GameModeManager.IsCurrentMode(GameModeManager.GAME_MODES.DEMAKE))
+        {
+            return;
+        }
+
+        Main.CustomBackgrounds?.MainMenuSeries?.OnLoadingAfterNativeShow();
     }
 }

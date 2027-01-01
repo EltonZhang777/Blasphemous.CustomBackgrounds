@@ -1,0 +1,24 @@
+{
+  "fadeDuration": 0.5,
+  "series": [
+    {
+      "id": "fixture.player-loading-pair",
+      "name": "Test Player Loading Pair",
+      "candidates": "Explicit",
+      "explicitCandidates": [
+        "series_loading_fixture_a",
+        "series_loading_fixture_b"
+      ],
+      "selection": "Random",
+      "presentation": "OncePerDisplay"
+    }
+  ],
+  "selections": {
+    "loading": "fixture.player-loading-pair",
+    "death": null,
+    "victory": null,
+    "arcadeIntro": null,
+    "arcadeLoading": null,
+    "arcadeDeath": null
+  }
+}

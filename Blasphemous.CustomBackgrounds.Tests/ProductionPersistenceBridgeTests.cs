@@ -128,6 +128,84 @@ public sealed class ProductionPersistenceBridgeTests
         Assert.DoesNotContain(display.Outstanding, pair => pair.Key == DisplayPosition.MainMenu);
     }
 
+    [Fact]
+    public void Legacy_ordinary_save_without_series_data_is_preserved_across_main_menu_API_set_and_clear()
+    {
+        GlobalSaveData legacy = JsonConvert.DeserializeObject<GlobalSaveData>(
+            "{\"currentModMainMenuBg\":\"legacy-mod\",\"unlockedBackgrounds\":[\"legacy-a\",\"legacy-b\"]}")!;
+        // A genuine old file predates the series field entirely.
+        legacy.backgroundSeries = null!;
+        SharedGlobalSeriesStore store = new(legacy);
+        RecordingDisplay display = new();
+        ControlledRandom random = new();
+        random.Configure(0);
+        BackgroundSeriesRuntime runtime = new(
+            Array.Empty<BackgroundSeriesDefinition>(),
+            "{}",
+            new FixedClock(),
+            random,
+            display,
+            new MutableCatalog(),
+            new RecordingDiagnostics(),
+            store);
+
+        BackgroundSeriesState initial = runtime.GetState(DisplayPosition.MainMenu);
+        Assert.Null(initial.EffectiveSeriesId);
+        Assert.False(initial.Usable);
+        Assert.False(initial.Active);
+        Assert.Null(initial.DisplayedCandidateId);
+        Assert.False(initial.DisplayedCandidateIsOriginal);
+        Assert.Equal("legacy-mod", legacy.currentModMainMenuBg);
+        Assert.Equal(new[] { "legacy-a", "legacy-b" }, legacy.unlockedBackgrounds);
+        Assert.Equal(BackgroundSeriesSaveModes.Ordinary, legacy.backgroundSeries.MainMenu.Mode);
+        Assert.Equal("", legacy.backgroundSeries.MainMenu.SeriesId);
+        GlobalSaveData afterLoad = JsonConvert.DeserializeObject<GlobalSaveData>(store.LastPersistedJson!)!;
+        Assert.Equal("legacy-mod", afterLoad.currentModMainMenuBg);
+        Assert.Equal(new[] { "legacy-a", "legacy-b" }, afterLoad.unlockedBackgrounds);
+
+        Assert.False(runtime.OnPositionShown(DisplayPosition.MainMenu));
+        Assert.True(runtime.TrySetSeries(DisplayPosition.MainMenu, BuiltInBackgroundSeries.RandomVanillaId));
+        BackgroundSeriesState selected = runtime.GetState(DisplayPosition.MainMenu);
+        Assert.Equal(BuiltInBackgroundSeries.RandomVanillaId, selected.EffectiveSeriesId);
+        Assert.True(selected.Active);
+        Assert.True(selected.DisplayedCandidateIsOriginal);
+        Assert.Equal("legacy-mod", legacy.currentModMainMenuBg);
+        GlobalSaveData afterSet = JsonConvert.DeserializeObject<GlobalSaveData>(store.LastPersistedJson!)!;
+        Assert.Equal("legacy-mod", afterSet.currentModMainMenuBg);
+        Assert.Equal(new[] { "legacy-a", "legacy-b" }, afterSet.unlockedBackgrounds);
+        Assert.Equal(BackgroundSeriesSaveModes.Series, afterSet.backgroundSeries.MainMenu.Mode);
+        Assert.Equal(BuiltInBackgroundSeries.RandomVanillaId, afterSet.backgroundSeries.MainMenu.SeriesId);
+
+        Assert.True(runtime.ClearSeries(DisplayPosition.MainMenu));
+        BackgroundSeriesState cleared = runtime.GetState(DisplayPosition.MainMenu);
+        Assert.Null(cleared.EffectiveSeriesId);
+        Assert.False(cleared.Active);
+        Assert.Null(cleared.DisplayedCandidateId);
+        Assert.False(cleared.DisplayedCandidateIsOriginal);
+        Assert.Equal("legacy-mod", legacy.currentModMainMenuBg);
+        Assert.Equal(new[] { "legacy-a", "legacy-b" }, legacy.unlockedBackgrounds);
+        GlobalSaveData afterClear = JsonConvert.DeserializeObject<GlobalSaveData>(store.LastPersistedJson!)!;
+        Assert.Equal("legacy-mod", afterClear.currentModMainMenuBg);
+        Assert.Equal(new[] { "legacy-a", "legacy-b" }, afterClear.unlockedBackgrounds);
+        Assert.Equal(BackgroundSeriesSaveModes.Ordinary, afterClear.backgroundSeries.MainMenu.Mode);
+        Assert.Equal("", afterClear.backgroundSeries.MainMenu.SeriesId);
+
+        BackgroundSeriesRuntime restarted = new(
+            Array.Empty<BackgroundSeriesDefinition>(),
+            "{}",
+            new FixedClock(),
+            random,
+            display,
+            new MutableCatalog(),
+            new RecordingDiagnostics(),
+            store);
+        BackgroundSeriesState restored = restarted.GetState(DisplayPosition.MainMenu);
+        Assert.Null(restored.EffectiveSeriesId);
+        Assert.False(restored.Active);
+        Assert.Equal("legacy-mod", legacy.currentModMainMenuBg);
+        Assert.Equal(new[] { "legacy-a", "legacy-b" }, legacy.unlockedBackgrounds);
+    }
+
     private sealed class SharedGlobalSeriesStore : IBackgroundSeriesStore
     {
         private readonly GlobalSaveData _global;

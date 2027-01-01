@@ -83,7 +83,7 @@ public class CustomBackgrounds : BlasMod, ISlotPersistentMod<SlotSaveData>
 
     /// <summary>The public, read-only state of the main menu's managed background series.</summary>
     public BackgroundSeriesState MainMenuSeriesState =>
-        MainMenuSeries?.State ?? new BackgroundSeriesState(DisplayPosition.MainMenu, null, false, false, null);
+        GetBackgroundSeriesState(DisplayPosition.MainMenu);
 
     /// <summary>
     /// Returns the available main-menu series in selector order: built-ins, then registered,
@@ -91,7 +91,65 @@ public class CustomBackgrounds : BlasMod, ISlotPersistentMod<SlotSaveData>
     /// </summary>
     public IList<BackgroundSeriesEntry> GetAvailableMainMenuSeriesEntries()
     {
-        return MainMenuSeries?.AvailableEntries ?? (IList<BackgroundSeriesEntry>)new List<BackgroundSeriesEntry>();
+        return GetAvailableBackgroundSeriesEntries(DisplayPosition.MainMenu);
+    }
+
+    /// <summary>
+    /// Returns the current selection and presentation snapshot for one display position. Querying
+    /// never selects, draws, or changes persisted state.
+    /// </summary>
+    public BackgroundSeriesState GetBackgroundSeriesState(DisplayPosition position)
+    {
+        ValidatePosition(position);
+        return MainMenuSeries?.GetState(position)
+            ?? new BackgroundSeriesState(position, null, false, false, null);
+    }
+
+    /// <summary>
+    /// Returns the series currently offered at a position in deterministic selector order. This
+    /// query never draws or selects a series.
+    /// </summary>
+    public IList<BackgroundSeriesEntry> GetAvailableBackgroundSeriesEntries(DisplayPosition position)
+    {
+        ValidatePosition(position);
+        return MainMenuSeries?.GetAvailableEntries(position)
+            ?? (IList<BackgroundSeriesEntry>)new List<BackgroundSeriesEntry>();
+    }
+
+    /// <summary>
+    /// Selects a defined, currently usable series by stable identifier. Success updates the single
+    /// persisted and displayed choice for the position; rejection leaves both unchanged.
+    /// </summary>
+    /// <remarks>
+    /// This updates only the managed series selection record. It never rewrites the player's
+    /// authored background-series configuration document.
+    /// </remarks>
+    public bool TrySetBackgroundSeries(DisplayPosition position, string seriesId)
+    {
+        ValidatePosition(position);
+        return MainMenuSeries != null && MainMenuSeries.TrySetBackgroundSeries(position, seriesId);
+    }
+
+    /// <summary>
+    /// Explicitly returns a position to ordinary behavior and persists that newest choice.
+    /// Clearing an already ordinary position is accepted without changing its visuals.
+    /// </summary>
+    /// <remarks>
+    /// This updates only the managed series selection record. It never rewrites the player's
+    /// authored background-series configuration document.
+    /// </remarks>
+    public bool ClearBackgroundSeries(DisplayPosition position)
+    {
+        ValidatePosition(position);
+        return MainMenuSeries != null && MainMenuSeries.ClearBackgroundSeries(position);
+    }
+
+    private static void ValidatePosition(DisplayPosition position)
+    {
+        if (!System.Enum.IsDefined(typeof(DisplayPosition), position))
+        {
+            throw new System.ArgumentOutOfRangeException(nameof(position));
+        }
     }
 
     internal CustomBackgrounds() : base(ModInfo.MOD_ID, ModInfo.MOD_NAME, ModInfo.MOD_AUTHOR, ModInfo.MOD_VERSION) { }
@@ -218,7 +276,6 @@ public class CustomBackgrounds : BlasMod, ISlotPersistentMod<SlotSaveData>
                 : "";
         }
         SaveGlobalSave();
-        ConfigHandler.Save(config);
     }
 
     internal void LoadGlobalSave()
