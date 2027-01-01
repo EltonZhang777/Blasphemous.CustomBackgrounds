@@ -8,6 +8,7 @@
     <Description>In-game verification Mod for Blasphemous 1.</Description>
     <Version>0.1.0</Version>
     <TargetName>Blasphemous.CustomBackgrounds.TestMod</TargetName>
+    <ModName>Custom Backgrounds Test Mod</ModName>
 
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
@@ -16,6 +17,7 @@
 
     <PackageStagingFolder>$(MSBuildProjectDirectory)\obj\package\$(AssemblyName)-$([System.Guid]::NewGuid().ToString("N"))</PackageStagingFolder>
     <PackageFile>$(MSBuildProjectDirectory)\publish\$(AssemblyName).zip</PackageFile>
+    <ProbeDataFolder>$(MSBuildProjectDirectory)\StartupLogoProbeData</ProbeDataFolder>
   </PropertyGroup>
 
   <ItemGroup>
@@ -40,6 +42,11 @@
     </ItemGroup>
     <MakeDir Directories="$(PackageStagingFolder)\plugins" />
     <Copy SourceFiles="@(PluginAssemblies)" DestinationFolder="$(PackageStagingFolder)\plugins" SkipUnchangedFiles="true" />
+    <ItemGroup>
+      <StartupLogoProbeData Include="$(ProbeDataFolder)\**\*" />
+    </ItemGroup>
+    <MakeDir Directories="$(PackageStagingFolder)\data\$(ModName)" />
+    <Copy SourceFiles="@(StartupLogoProbeData)" DestinationFolder="$(PackageStagingFolder)\data\$(ModName)\%(RecursiveDir)" SkipUnchangedFiles="true" />
     <MakeDir Directories="$(MSBuildProjectDirectory)\publish" />
     <ZipDirectory SourceDirectory="$(PackageStagingFolder)" DestinationFile="$(PackageFile)" Overwrite="true" />
   </Target>

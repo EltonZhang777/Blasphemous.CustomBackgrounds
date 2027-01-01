@@ -1,0 +1,7 @@
+{
+    "name": "probe-missing",
+    "fileName": "absent-on-purpose.png",
+    "spriteType": "Static",
+    "fitType": "KeepRatioFitScreen",
+    "spriteImportInfo": {}
+}

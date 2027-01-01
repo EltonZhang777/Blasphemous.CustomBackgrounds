@@ -1,0 +1,12 @@
+{
+    "name": "probe-animated-zero-frames",
+    "fileName": "animated-zero-frames.png",
+    "spriteType": "Animated",
+    "fitType": "KeepRatioFitScreen",
+    "spriteImportInfo": {},
+    "animationImportInfo": {
+        "Width": 160,
+        "Height": 160,
+        "SecondsPerFrame": 0.25
+    }
+}

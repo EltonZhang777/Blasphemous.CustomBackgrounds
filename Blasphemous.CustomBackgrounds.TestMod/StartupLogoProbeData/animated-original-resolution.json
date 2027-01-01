@@ -1,0 +1,12 @@
+{
+    "name": "probe-animated-original-resolution",
+    "fileName": "animated-layout-cycle.png",
+    "spriteType": "Animated",
+    "fitType": "KeepOriginalResolution",
+    "spriteImportInfo": {},
+    "animationImportInfo": {
+        "Width": 160,
+        "Height": 160,
+        "SecondsPerFrame": 0.25
+    }
+}

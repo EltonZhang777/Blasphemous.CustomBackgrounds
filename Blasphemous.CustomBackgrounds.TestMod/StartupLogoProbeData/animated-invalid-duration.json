@@ -1,0 +1,12 @@
+{
+    "name": "probe-animated-invalid-duration",
+    "fileName": "animated-cycle.png",
+    "spriteType": "Animated",
+    "fitType": "KeepRatioFitScreen",
+    "spriteImportInfo": {},
+    "animationImportInfo": {
+        "Width": 160,
+        "Height": 160,
+        "SecondsPerFrame": 0
+    }
+}

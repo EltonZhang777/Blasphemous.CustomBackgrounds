@@ -1,0 +1,7 @@
+{
+    "name": "probe-keep-ratio-fit",
+    "fileName": "letterbox.png",
+    "spriteType": "Static",
+    "fitType": "KeepRatioFitScreen",
+    "spriteImportInfo": {}
+}
