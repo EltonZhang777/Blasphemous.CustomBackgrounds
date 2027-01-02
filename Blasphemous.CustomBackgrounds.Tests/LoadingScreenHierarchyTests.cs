@@ -8,7 +8,7 @@ namespace Blasphemous.CustomBackgrounds.Tests;
 public sealed class LoadingScreenHierarchyTests
 {
     [Fact]
-    public void Container_is_the_enclosing_UI_LOADING_hierarchy_under_the_controller()
+    public void Container_is_the_UI_LOADING_hierarchy_under_the_controller()
     {
         object container = new();
         List<string> localLookups = new();
@@ -32,7 +32,7 @@ public sealed class LoadingScreenHierarchyTests
     }
 
     [Fact]
-    public void Scene_fallback_addresses_the_same_loading_container_not_the_native_background_layer()
+    public void Scene_fallback_addresses_the_same_UI_LOADING_path_without_reflecting_a_native_field()
     {
         object container = new();
         List<string> lookups = new();
@@ -55,7 +55,7 @@ public sealed class LoadingScreenHierarchyTests
     }
 
     [Fact]
-    public void Missing_container_is_reported_as_null_instead_of_falling_back_to_a_native_layer()
+    public void Missing_container_is_reported_as_null_instead_of_guessing_another_object()
     {
         object? resolved = LoadingScreenHierarchy.ResolveContainer<object>(
             _ => null!,

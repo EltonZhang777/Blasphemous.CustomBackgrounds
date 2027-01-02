@@ -171,6 +171,7 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
     private readonly MainMenuOrdinarySelectionState _ordinarySelection;
     private readonly MainMenuOrdinaryNavigator _ordinaryNavigator;
     private readonly MainMenuBackRecovery _backRecovery;
+    private readonly LoadingPresentationDeferral _loadingPresentation = new();
     private NewMainMenu _menu;
     private MainMenuSeriesVisibilityWatcher _watcher;
     private LoadingScreenLifetimeWatcher _loadingWatcher;
@@ -366,6 +367,7 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
         _visible = false;
         _loadingVisible = false;
         _managedLoadingDisplayed = false;
+        _loadingPresentation.Cancel();
         ReleaseLoadingWatcher();
         // Unity may be destroying the native hierarchy already. The runtime still ends every
         // managed lifetime. Its main-menu RestoreOrdinary output must not touch native menu
@@ -457,7 +459,11 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
         return true;
     }
 
-    /// <summary>Begins one real loading-screen appearance before the native ShowLoad body runs.</summary>
+    /// <summary>
+    /// Begins one real loading-screen appearance before the native ShowLoad body runs. Drawing is
+    /// deliberately deferred until <see cref="OnLoadingAfterNativeShow"/>: while the container is
+    /// inactive, attaching a mod layer through active-scene lookup would fail and consume the arm.
+    /// </summary>
     internal void OnLoadingShown(UIController ui)
     {
         if (_shutDown)
@@ -467,19 +473,12 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
 
         EnsureLoadingWatcher(ui);
         _loadingVisible = true;
-        try
-        {
-            _runtime.OnPositionShown(DisplayPosition.Loading);
-        }
-        catch (Exception exception)
-        {
-            _diagnostics.Error($"Background series could not begin loading presentation: {exception.Message}");
-        }
+        _loadingPresentation.BeginShow();
     }
 
     /// <summary>
-    /// Repairs the native ShowLoad body's layer operations. This replays the same already-drawn
-    /// candidate (without another draw), or installs legacy ordinary loading presentation.
+    /// Draws once after the native ShowLoad body has made the loading container active, or installs
+    /// legacy ordinary loading presentation when no managed candidate could be shown.
     /// </summary>
     internal void OnLoadingAfterNativeShow()
     {
@@ -488,29 +487,20 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
             return;
         }
 
-        try
-        {
-            if (_runtime.ReapplyCurrentPresentation(DisplayPosition.Loading))
+        _loadingPresentation.CompleteAfterNativeShow(
+            () => _runtime.OnPositionShown(DisplayPosition.Loading),
+            () =>
             {
-                return;
-            }
-        }
-        catch (Exception exception)
-        {
-            _diagnostics.Error($"Background series could not repair loading presentation: {exception.Message}");
-        }
-
-        if (!_shutDown && _loadingVisible)
-        {
-            try
-            {
-                ApplyOrdinaryLoadingPresentation();
-            }
-            catch (Exception exception)
+                if (!_shutDown && _loadingVisible)
+                {
+                    ApplyOrdinaryLoadingPresentation();
+                }
+            },
+            exception => _diagnostics.Error($"Background series could not begin loading presentation: {exception.Message}"),
+            exception =>
             {
                 _diagnostics.Error($"Background series could not install ordinary loading presentation after the native show: {exception.Message}");
-            }
-        }
+            });
     }
 
     /// <summary>Ends the loading appearance and releases managed ownership without repainting hidden UI.</summary>
@@ -518,6 +508,7 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
     {
         _loadingVisible = false;
         _managedLoadingDisplayed = false;
+        _loadingPresentation.Cancel();
         try
         {
             _runtime.OnPositionHidden(DisplayPosition.Loading);
@@ -554,6 +545,7 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
     {
         _loadingVisible = false;
         _managedLoadingDisplayed = false;
+        _loadingPresentation.Cancel();
         if (_shutDown)
         {
             return;
@@ -1556,9 +1548,10 @@ internal sealed class MainMenuSeriesVisibilityWatcher : MonoBehaviour
 }
 
 /// <summary>
-/// Observes the enclosing loading-screen container. Concealing or destroying that hierarchy
-/// without a matching ShowLoad(false) call must release runtime ownership just as an explicit
-/// native hide does. It must not observe the native background layer, which presentation toggles.
+/// Observes the loading-screen container (the GameObject that hosts the native background Image
+/// and mod layers). Concealing or destroying that hierarchy without a matching ShowLoad(false)
+/// call must release runtime ownership just as an explicit native hide does. Presentation changes
+/// only the native Image, never this GameObject's active state.
 /// </summary>
 internal sealed class LoadingScreenLifetimeWatcher : MonoBehaviour
 {

@@ -66,11 +66,22 @@ internal static class PatchController
         }
         else if (typeof(T) == typeof(LoadingBackground))
         {
-            List<GameObject> gameObjects =
-                [
-                Traverse.Create(UIController.instance).Field("loadWidget").GetValue<GameObject>()
-                ];
-            gameObjects.ForEach(x => x.SetActive(active));
+            // UI_LOADING is both the native background Image and the parent of mod loading
+            // backgrounds. Deactivating the GameObject would also hide every mod child; only
+            // the native graphic is suppressed so the screen and its custom layers stay active.
+            GameObject loadWidget = Traverse.Create(UIController.instance).Field("loadWidget").GetValue<GameObject>();
+            if (loadWidget == null)
+            {
+                throw new InvalidOperationException("The native loading widget is not available.");
+            }
+
+            UnityEngine.UI.Image nativeBackground = loadWidget.GetComponent<UnityEngine.UI.Image>();
+            if (nativeBackground == null)
+            {
+                throw new InvalidOperationException("The native loading widget has no background Image.");
+            }
+
+            nativeBackground.enabled = active;
         }
         else if (typeof(T) == typeof(ArcadeLoadingBackground))
         {

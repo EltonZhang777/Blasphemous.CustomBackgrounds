@@ -3,9 +3,9 @@ using System;
 namespace Blasphemous.CustomBackgrounds.MainMenu;
 
 /// <summary>
-/// Resolves the enclosing regular loading-screen container. UIController.loadWidget is only the
-/// native background layer and is toggled during ordinary and managed presentation; observing
-/// that layer as if it were the screen lifetime would mistake our own layer changes for a hide.
+/// Resolves the regular loading-screen container that hosts both the native background Image and
+/// mod loading layers. This must stay active while a mod layer is shown, so native suppression
+/// targets only its Image. Concealing or destroying the container itself still ends the appearance.
 /// </summary>
 internal static class LoadingScreenHierarchy
 {
