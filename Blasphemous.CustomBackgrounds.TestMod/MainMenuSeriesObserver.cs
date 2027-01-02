@@ -9,12 +9,13 @@ using UnityEngine;
 namespace Blasphemous.CustomBackgrounds.TestMod;
 
 /// <summary>
-/// Read-only real-game observation harness. It reads the main mod's public main-menu and loading
-/// series queries and reports availability, selection, presentation and post-launch restoration.
+/// Read-only real-game observation harness. It reads the main mod's public series queries and
+/// reports availability, selection, presentation and post-launch restoration for every position.
 /// It never supplies choices, time, randomness, presentation, or expected results.
 /// </summary>
 internal sealed class MainMenuSeriesObserver
 {
+    private const float SteadyCaptureDelaySeconds = 0.75f;
     private string? _lastAvailability;
     private string? _lastLoadingAvailability;
     private string? _lastState;
@@ -26,6 +27,8 @@ internal sealed class MainMenuSeriesObserver
     private bool _lastLoadingActive;
     private bool _lastDeathActive;
     private bool _lastVictoryActive;
+    private PendingScreenCapture? _pendingDeathCapture;
+    private PendingScreenCapture? _pendingVictoryCapture;
     private bool _scenarioDeclared;
     private int _captureSequence;
 
@@ -65,14 +68,18 @@ internal sealed class MainMenuSeriesObserver
             "death",
             ref _lastDeathAvailability,
             ref _lastDeathState,
-            ref _lastDeathActive);
+            ref _lastDeathActive,
+            ref _pendingDeathCapture);
         ObserveScreen(
             product,
             DisplayPosition.Victory,
             "victory",
             ref _lastVictoryAvailability,
             ref _lastVictoryState,
-            ref _lastVictoryActive);
+            ref _lastVictoryActive,
+            ref _pendingVictoryCapture);
+        CapturePendingScreenFrame(product, DisplayPosition.Death, ref _pendingDeathCapture);
+        CapturePendingScreenFrame(product, DisplayPosition.Victory, ref _pendingVictoryCapture);
     }
 
     private void ObserveLoading(
@@ -139,7 +146,8 @@ internal sealed class MainMenuSeriesObserver
         string prefix,
         ref string? lastAvailability,
         ref string? lastState,
-        ref bool lastActive)
+        ref bool lastActive,
+        ref PendingScreenCapture? pendingCapture)
     {
         IList<BackgroundSeriesEntry> entries = product.GetAvailableBackgroundSeriesEntries(position);
         string availability = DescribeAvailability(entries);
@@ -158,17 +166,72 @@ internal sealed class MainMenuSeriesObserver
             ModLog.Info("[SERIES_OBSERVED] " + prefix + ".selection " + selection + " | previous=" + previous);
             if (state.Active || lastActive)
             {
-                CaptureScreenFrame(prefix, state);
+                CaptureScreenFrame(prefix, state, state.Active ? "onset" : "hidden");
+            }
+
+            if (state.Active)
+            {
+                ScheduleSteadyCapture(prefix, selection, ref pendingCapture);
+            }
+            else
+            {
+                pendingCapture = null;
             }
         }
 
         lastActive = state.Active;
     }
 
-    private void CaptureScreenFrame(string screen, BackgroundSeriesState state)
+    private static void ScheduleSteadyCapture(
+        string screen,
+        string selection,
+        ref PendingScreenCapture? pendingCapture)
     {
-        string? directory = Environment.GetEnvironmentVariable("CB_SERIES_CAPTURE_DIR");
-        if (string.IsNullOrEmpty(directory))
+        pendingCapture = null;
+        if (CaptureDirectory() == null)
+        {
+            return;
+        }
+
+        PendingScreenCapture request = new()
+        {
+            Screen = screen,
+            Selection = selection,
+            DueAt = Time.realtimeSinceStartup + SteadyCaptureDelaySeconds,
+        };
+        pendingCapture = request;
+        ModLog.Info("[SERIES_CAPTURE] steady scheduled screen=" + screen
+            + " delaySeconds=" + SteadyCaptureDelaySeconds + " " + selection);
+    }
+
+    private void CapturePendingScreenFrame(
+        global::Blasphemous.CustomBackgrounds.CustomBackgrounds product,
+        DisplayPosition position,
+        ref PendingScreenCapture? pendingCapture)
+    {
+        PendingScreenCapture? request = pendingCapture;
+        if (request == null || Time.realtimeSinceStartup < request.DueAt)
+        {
+            return;
+        }
+
+        pendingCapture = null;
+        BackgroundSeriesState state = product.GetBackgroundSeriesState(position);
+        string current = DescribeState(state);
+        if (!state.Active || !string.Equals(current, request.Selection, StringComparison.Ordinal))
+        {
+            ModLog.Info("[SERIES_CAPTURE] steady skipped screen=" + request.Screen
+                + " reason=state-changed " + current);
+            return;
+        }
+
+        CaptureScreenFrame(request.Screen, state, "steady");
+    }
+
+    private void CaptureScreenFrame(string screen, BackgroundSeriesState state, string phase)
+    {
+        string? directory = CaptureDirectory();
+        if (directory == null)
         {
             return;
         }
@@ -179,6 +242,7 @@ internal sealed class MainMenuSeriesObserver
             string effective = FileToken(state.EffectiveSeriesId ?? "ordinary");
             string displayed = FileToken(state.DisplayedCandidateId ?? "none");
             string fileName = _captureSequence.ToString("D3")
+                + "-" + phase
                 + "-" + screen
                 + "-effective-" + effective
                 + "-displayed-" + displayed
@@ -187,13 +251,26 @@ internal sealed class MainMenuSeriesObserver
                 + ".png";
             _captureSequence++;
             string path = Path.Combine(directory, fileName);
-            ModLog.Info("[SERIES_CAPTURE] requested file=" + path + " " + DescribeState(state));
+            ModLog.Info("[SERIES_CAPTURE] requested phase=" + phase + " file=" + path + " " + DescribeState(state));
             ScreenCapture.CaptureScreenshot(path);
         }
         catch (Exception exception)
         {
             ModLog.Error("[SERIES_CAPTURE] failed error=" + exception.GetType().Name + ": " + exception.Message);
         }
+    }
+
+    private static string? CaptureDirectory()
+    {
+        string? directory = Environment.GetEnvironmentVariable("CB_SERIES_CAPTURE_DIR");
+        return string.IsNullOrEmpty(directory) ? null : directory;
+    }
+
+    private sealed class PendingScreenCapture
+    {
+        internal string Screen { get; set; } = string.Empty;
+        internal string Selection { get; set; } = string.Empty;
+        internal float DueAt { get; set; }
     }
 
     private static string FileToken(string value)

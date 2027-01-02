@@ -38,6 +38,10 @@ internal sealed class SeriesScenarioControls
         {
             ToggleFlag(DeathAFlag, "death-a");
         }
+        else if (Input.GetKeyDown(KeyCode.Z))
+        {
+            ResetOrdinaryFlags();
+        }
         else if (Input.GetKeyDown(KeyCode.W))
         {
             ToggleFlag(DeathBFlag, "death-b");
@@ -77,6 +81,32 @@ internal sealed class SeriesScenarioControls
         else if (Input.GetKeyDown(KeyCode.V))
         {
             TriggerDeferredVictory();
+        }
+    }
+
+    private static void ResetOrdinaryFlags()
+    {
+        string[] flags =
+        {
+            DeathAFlag,
+            DeathBFlag,
+            VictoryBossFlag,
+            VictoryConfessorFlag,
+            VictoryEndBossFlag,
+            VictoryBossAltFlag
+        };
+        try
+        {
+            foreach (string flag in flags)
+            {
+                Core.Events.SetFlag(flag, false);
+            }
+
+            ModLog.Info("[SERIES_CONTROL] action=reset-ordinary flags=" + flags.Length + " after=False");
+        }
+        catch (Exception exception)
+        {
+            ModLog.Error("[SERIES_CONTROL] action=reset-ordinary failed=" + exception.GetType().Name + ": " + exception.Message);
         }
     }
 

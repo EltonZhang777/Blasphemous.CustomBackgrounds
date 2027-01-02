@@ -24,7 +24,7 @@ Blasphemous.CustomBackgrounds.TestMod/          sibling net35 in-game Test Mod
   Blasphemous.CustomBackgrounds.TestMod.csproj
   Main.cs                                        BepInEx entry point and startup marker
   TestMod.cs                                     main-mod fixture registration and per-frame observation hookup
-  SeriesApiControls.cs                           operator-only Ctrl/Shift/Alt+number calls into the public selection API
+  SeriesApiControls.cs                           operator-only Ctrl/Shift/Alt/function-key calls into the public selection API
   SeriesScenarioControls.cs                      operator-only real death/victory triggers and ordinary test flags
   MainMenuSeriesFixtures.cs                      real menu/loading/death/victory backgrounds and four code-owned fixtures
   MainMenuSeriesObserver.cs                      read-only public-state and availability markers

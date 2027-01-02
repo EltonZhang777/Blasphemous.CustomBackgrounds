@@ -48,7 +48,35 @@ internal sealed class SeriesApiControls
             return;
         }
 
-        if (Input.GetKeyDown(KeyCode.Alpha1))
+        if (Input.GetKeyDown(KeyCode.F1))
+        {
+            SetVictory(RegisteredVictory);
+        }
+        else if (Input.GetKeyDown(KeyCode.F2))
+        {
+            SetVictory(BuiltInBackgroundSeries.RandomAllId);
+        }
+        else if (Input.GetKeyDown(KeyCode.F3))
+        {
+            SetVictory(BuiltInBackgroundSeries.RandomModId);
+        }
+        else if (Input.GetKeyDown(KeyCode.F4))
+        {
+            SetVictory(BuiltInBackgroundSeries.RandomVanillaId);
+        }
+        else if (Input.GetKeyDown(KeyCode.F5))
+        {
+            ClearVictory();
+        }
+        else if (Input.GetKeyDown(KeyCode.F6))
+        {
+            QueryPosition("query-victory", DisplayPosition.Victory);
+        }
+        else if (Input.GetKeyDown(KeyCode.F9))
+        {
+            SetVictory(MissingVictory);
+        }
+        else if (Input.GetKeyDown(KeyCode.Alpha1))
         {
             SetMain(RegisteredMain);
         }
