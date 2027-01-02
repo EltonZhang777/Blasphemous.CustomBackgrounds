@@ -167,6 +167,7 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
     private readonly CustomBackgrounds _owner;
     private readonly BackgroundSeriesRuntime _runtime;
     private readonly MainMenuSeriesDiagnostics _diagnostics;
+    private readonly GameScreenBackgroundSeriesIntegration _screenPresentation;
     private readonly NativeBackgroundIndexGuard _nativeIndexGuard = new();
     private readonly MainMenuOrdinarySelectionState _ordinarySelection;
     private readonly MainMenuOrdinaryNavigator _ordinaryNavigator;
@@ -206,6 +207,7 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
             new GameBackgroundSeriesCatalog(),
             _diagnostics,
             new GlobalSaveBackgroundSeriesStore(owner));
+        _screenPresentation = new GameScreenBackgroundSeriesIntegration(_runtime, _diagnostics);
     }
 
     internal BackgroundSeriesState GetState(DisplayPosition position)
@@ -369,6 +371,7 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
         _managedLoadingDisplayed = false;
         _loadingPresentation.Cancel();
         ReleaseLoadingWatcher();
+        _screenPresentation.Shutdown();
         // Unity may be destroying the native hierarchy already. The runtime still ends every
         // managed lifetime. Its main-menu RestoreOrdinary output must not touch native menu
         // objects here, but a loading background that was owning the screen is handed back to
@@ -539,6 +542,56 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
         _loadingWatcher = null;
         _loadingScreen = null;
         ForgetLoadingPresentation();
+    }
+
+    internal long OnDeathShown(UIController ui)
+    {
+        return _shutDown ? 0 : _screenPresentation.BeginDeath(ui);
+    }
+
+    internal void OnDeathCompleted(long appearance)
+    {
+        if (_shutDown)
+        {
+            return;
+        }
+
+        _screenPresentation.CompleteDeath(appearance);
+    }
+
+    internal void OnDeathAborted(long appearance)
+    {
+        if (_shutDown)
+        {
+            return;
+        }
+
+        _screenPresentation.AbortDeath(appearance);
+    }
+
+    internal long OnVictoryShown(UIController ui, UIController.FullMensages message)
+    {
+        return _shutDown ? 0 : _screenPresentation.BeginVictory(ui, message);
+    }
+
+    internal void OnVictoryCompleted(long appearance)
+    {
+        if (_shutDown)
+        {
+            return;
+        }
+
+        _screenPresentation.CompleteVictory(appearance);
+    }
+
+    internal void OnVictoryAborted(long appearance)
+    {
+        if (_shutDown)
+        {
+            return;
+        }
+
+        _screenPresentation.AbortVictory(appearance);
     }
 
     private void ForgetLoadingPresentation()
@@ -838,6 +891,12 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
         if (instruction.Position == DisplayPosition.Loading)
         {
             ApplyLoading(instruction);
+            return;
+        }
+
+        if (instruction.Position == DisplayPosition.Death || instruction.Position == DisplayPosition.Victory)
+        {
+            _screenPresentation.Apply(instruction);
             return;
         }
 

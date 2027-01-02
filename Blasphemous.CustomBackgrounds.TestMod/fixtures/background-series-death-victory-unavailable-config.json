@@ -1,0 +1,12 @@
+{
+  "fadeDuration": 0.5,
+  "series": [],
+  "selections": {
+    "loading": null,
+    "death": "fixture.player-death-pair",
+    "victory": "fixture.player-victory-trio",
+    "arcadeIntro": null,
+    "arcadeLoading": null,
+    "arcadeDeath": null
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "name": "series_death_fixture_a",
+  "textColor": "#ffd11a",
+  "fileName": "series_death_fixture_a.png",
+  "localization": {
+    "en": "Kytarra Death Fixture A"
+  },
+  "spriteType": "Static",
+  "fitType": "FitScreenRatio",
+  "acquisitionType": "OnInitialize",
+  "activeFlag": "custom_backgrounds_series_death_fixture_a",
+  "blocksVanillaCounterpart": true,
+  "disablesVanillaCounterpart": true,
+  "spriteImportInfo": {
+    "PixelsPerUnit": 12
+  }
+}

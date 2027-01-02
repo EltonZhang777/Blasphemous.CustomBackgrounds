@@ -19,7 +19,13 @@ internal sealed class MainMenuSeriesObserver
     private string? _lastLoadingAvailability;
     private string? _lastState;
     private string? _lastLoadingState;
+    private string? _lastDeathAvailability;
+    private string? _lastVictoryAvailability;
+    private string? _lastDeathState;
+    private string? _lastVictoryState;
     private bool _lastLoadingActive;
+    private bool _lastDeathActive;
+    private bool _lastVictoryActive;
     private bool _scenarioDeclared;
     private int _captureSequence;
 
@@ -53,6 +59,20 @@ internal sealed class MainMenuSeriesObserver
 
         ObserveState(product, DisplayPosition.MainMenu, "selection", ref _lastState);
         ObserveLoading(product);
+        ObserveScreen(
+            product,
+            DisplayPosition.Death,
+            "death",
+            ref _lastDeathAvailability,
+            ref _lastDeathState,
+            ref _lastDeathActive);
+        ObserveScreen(
+            product,
+            DisplayPosition.Victory,
+            "victory",
+            ref _lastVictoryAvailability,
+            ref _lastVictoryState,
+            ref _lastVictoryActive);
     }
 
     private void ObserveLoading(
@@ -98,6 +118,69 @@ internal sealed class MainMenuSeriesObserver
             string displayed = FileToken(state.DisplayedCandidateId ?? "none");
             string fileName = _captureSequence.ToString("D3")
                 + "-loading-effective-" + effective
+                + "-displayed-" + displayed
+                + "-active-" + state.Active
+                + "-original-" + state.DisplayedCandidateIsOriginal
+                + ".png";
+            _captureSequence++;
+            string path = Path.Combine(directory, fileName);
+            ModLog.Info("[SERIES_CAPTURE] requested file=" + path + " " + DescribeState(state));
+            ScreenCapture.CaptureScreenshot(path);
+        }
+        catch (Exception exception)
+        {
+            ModLog.Error("[SERIES_CAPTURE] failed error=" + exception.GetType().Name + ": " + exception.Message);
+        }
+    }
+
+    private void ObserveScreen(
+        global::Blasphemous.CustomBackgrounds.CustomBackgrounds product,
+        DisplayPosition position,
+        string prefix,
+        ref string? lastAvailability,
+        ref string? lastState,
+        ref bool lastActive)
+    {
+        IList<BackgroundSeriesEntry> entries = product.GetAvailableBackgroundSeriesEntries(position);
+        string availability = DescribeAvailability(entries);
+        if (!string.Equals(availability, lastAvailability, StringComparison.Ordinal))
+        {
+            lastAvailability = availability;
+            ModLog.Info("[SERIES_OBSERVED] " + prefix + ".available " + availability);
+        }
+
+        BackgroundSeriesState state = product.GetBackgroundSeriesState(position);
+        string selection = DescribeState(state);
+        if (!string.Equals(selection, lastState, StringComparison.Ordinal))
+        {
+            string previous = lastState ?? "<initial-ordinary>";
+            lastState = selection;
+            ModLog.Info("[SERIES_OBSERVED] " + prefix + ".selection " + selection + " | previous=" + previous);
+            if (state.Active || lastActive)
+            {
+                CaptureScreenFrame(prefix, state);
+            }
+        }
+
+        lastActive = state.Active;
+    }
+
+    private void CaptureScreenFrame(string screen, BackgroundSeriesState state)
+    {
+        string? directory = Environment.GetEnvironmentVariable("CB_SERIES_CAPTURE_DIR");
+        if (string.IsNullOrEmpty(directory))
+        {
+            return;
+        }
+
+        try
+        {
+            Directory.CreateDirectory(directory);
+            string effective = FileToken(state.EffectiveSeriesId ?? "ordinary");
+            string displayed = FileToken(state.DisplayedCandidateId ?? "none");
+            string fileName = _captureSequence.ToString("D3")
+                + "-" + screen
+                + "-effective-" + effective
                 + "-displayed-" + displayed
                 + "-active-" + state.Active
                 + "-original-" + state.DisplayedCandidateIsOriginal

@@ -1,0 +1,36 @@
+{
+  "fadeDuration": 0.5,
+  "series": [
+    {
+      "id": "fixture.player-death-pair",
+      "name": "Test Player Death Pair",
+      "candidates": "Explicit",
+      "explicitCandidates": [
+        "series_death_fixture_a",
+        "series_death_fixture_b"
+      ],
+      "selection": "Random",
+      "presentation": "OncePerDisplay"
+    },
+    {
+      "id": "fixture.player-victory-trio",
+      "name": "Test Player Victory Trio",
+      "candidates": "Explicit",
+      "explicitCandidates": [
+        "series_victory_fixture_a",
+        "series_victory_fixture_b",
+        "series_victory_fixture_c"
+      ],
+      "selection": "Random",
+      "presentation": "OncePerDisplay"
+    }
+  ],
+  "selections": {
+    "loading": null,
+    "death": "fixture.player-death-pair",
+    "victory": "fixture.player-victory-trio",
+    "arcadeIntro": null,
+    "arcadeLoading": null,
+    "arcadeDeath": null
+  }
+}

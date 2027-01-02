@@ -16,10 +16,34 @@ internal sealed class SeriesApiControls
     private const string RegisteredLoading = "fixture.registered-loading-pair";
     private const string PlayerLoading = "fixture.player-loading-pair";
     private const string MissingLoading = "fixture.unavailable-loading";
+    private const string RegisteredDeath = "fixture.registered-death-pair";
+    private const string RegisteredVictory = "fixture.registered-victory-trio";
+    private const string MissingDeath = "fixture.unavailable-death";
+    private const string MissingVictory = "fixture.unavailable-victory";
 
     internal void Poll()
     {
-        if (!Input.GetKey(KeyCode.LeftControl) && !Input.GetKey(KeyCode.RightControl))
+        bool control = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
+        if (!control)
+        {
+            return;
+        }
+
+        bool shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+        bool alt = Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt);
+        if (shift && !alt)
+        {
+            PollDeath();
+            return;
+        }
+
+        if (alt && !shift)
+        {
+            PollVictory();
+            return;
+        }
+
+        if (shift || alt)
         {
             return;
         }
@@ -66,6 +90,70 @@ internal sealed class SeriesApiControls
         }
     }
 
+    private static void PollDeath()
+    {
+        if (Input.GetKeyDown(KeyCode.Alpha1))
+        {
+            SetDeath(RegisteredDeath);
+        }
+        else if (Input.GetKeyDown(KeyCode.Alpha2))
+        {
+            SetDeath(BuiltInBackgroundSeries.RandomAllId);
+        }
+        else if (Input.GetKeyDown(KeyCode.Alpha3))
+        {
+            SetDeath(BuiltInBackgroundSeries.RandomModId);
+        }
+        else if (Input.GetKeyDown(KeyCode.Alpha4))
+        {
+            SetDeath(BuiltInBackgroundSeries.RandomVanillaId);
+        }
+        else if (Input.GetKeyDown(KeyCode.Alpha5))
+        {
+            ClearDeath();
+        }
+        else if (Input.GetKeyDown(KeyCode.Alpha9))
+        {
+            SetDeath(MissingDeath);
+        }
+        else if (Input.GetKeyDown(KeyCode.Alpha0))
+        {
+            QueryPosition("query-death", DisplayPosition.Death);
+        }
+    }
+
+    private static void PollVictory()
+    {
+        if (Input.GetKeyDown(KeyCode.Alpha1))
+        {
+            SetVictory(RegisteredVictory);
+        }
+        else if (Input.GetKeyDown(KeyCode.Alpha2))
+        {
+            SetVictory(BuiltInBackgroundSeries.RandomAllId);
+        }
+        else if (Input.GetKeyDown(KeyCode.Alpha3))
+        {
+            SetVictory(BuiltInBackgroundSeries.RandomModId);
+        }
+        else if (Input.GetKeyDown(KeyCode.Alpha4))
+        {
+            SetVictory(BuiltInBackgroundSeries.RandomVanillaId);
+        }
+        else if (Input.GetKeyDown(KeyCode.Alpha5))
+        {
+            ClearVictory();
+        }
+        else if (Input.GetKeyDown(KeyCode.Alpha9))
+        {
+            SetVictory(MissingVictory);
+        }
+        else if (Input.GetKeyDown(KeyCode.Alpha0))
+        {
+            QueryPosition("query-victory", DisplayPosition.Victory);
+        }
+    }
+
     private static void SetMain(string seriesId)
     {
         Run("set-main", DisplayPosition.MainMenu, seriesId, product =>
@@ -88,6 +176,30 @@ internal sealed class SeriesApiControls
     {
         Run("clear-loading", DisplayPosition.Loading, "<ordinary>", product =>
             product.ClearBackgroundSeries(DisplayPosition.Loading));
+    }
+
+    private static void SetDeath(string seriesId)
+    {
+        Run("set-death", DisplayPosition.Death, seriesId, product =>
+            product.TrySetBackgroundSeries(DisplayPosition.Death, seriesId));
+    }
+
+    private static void ClearDeath()
+    {
+        Run("clear-death", DisplayPosition.Death, "<ordinary>", product =>
+            product.ClearBackgroundSeries(DisplayPosition.Death));
+    }
+
+    private static void SetVictory(string seriesId)
+    {
+        Run("set-victory", DisplayPosition.Victory, seriesId, product =>
+            product.TrySetBackgroundSeries(DisplayPosition.Victory, seriesId));
+    }
+
+    private static void ClearVictory()
+    {
+        Run("clear-victory", DisplayPosition.Victory, "<ordinary>", product =>
+            product.ClearBackgroundSeries(DisplayPosition.Victory));
     }
 
     private static void Run(
@@ -139,6 +251,28 @@ internal sealed class SeriesApiControls
         catch (Exception exception)
         {
             ModLog.Error("[SERIES_API] action=query failed=" + exception.GetType().Name + ": " + exception.Message);
+        }
+    }
+
+    private static void QueryPosition(string action, DisplayPosition position)
+    {
+        global::Blasphemous.CustomBackgrounds.CustomBackgrounds? product =
+            global::Blasphemous.CustomBackgrounds.Main.CustomBackgrounds;
+        if (product == null)
+        {
+            ModLog.Warn("[SERIES_API] action=" + action + " accepted=<unavailable> reason=product-not-created");
+            return;
+        }
+
+        try
+        {
+            ModLog.Info("[SERIES_API] action=" + action + " "
+                + MainMenuSeriesObserver.DescribeState(product.GetBackgroundSeriesState(position)));
+        }
+        catch (Exception exception)
+        {
+            ModLog.Error("[SERIES_API] action=" + action
+                + " failed=" + exception.GetType().Name + ": " + exception.Message);
         }
     }
 

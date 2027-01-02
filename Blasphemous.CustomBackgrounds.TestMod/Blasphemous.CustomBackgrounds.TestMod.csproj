@@ -40,6 +40,7 @@
       <SeriesFixtureData Include="$(MSBuildProjectDirectory)\fixtures\runtime-data\*.json" />
       <SeriesFixtureImage Include="$(MSBuildProjectDirectory)\..\resources\data\Custom Backgrounds\test_static.png" />
       <SeriesFixtureImage Include="$(MSBuildProjectDirectory)\..\resources\data\Custom Backgrounds\git_gud.png" />
+      <SeriesFixtureImage Include="$(MSBuildProjectDirectory)\fixtures\images\*.png" />
     </ItemGroup>
     <MakeDir Directories="$(PackageStagingFolder)\plugins" />
     <Copy SourceFiles="@(PluginAssemblies)" DestinationFolder="$(PackageStagingFolder)\plugins" SkipUnchangedFiles="true" />

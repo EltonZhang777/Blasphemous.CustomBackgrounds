@@ -1,0 +1,18 @@
+{
+  "name": "series_victory_fixture_a",
+  "textColor": "#ffd11a",
+  "fileName": "series_victory_fixture_a.png",
+  "localization": {
+    "en": "Kytarra Victory Fixture A"
+  },
+  "spriteType": "Static",
+  "fitType": "FitScreenRatio",
+  "acquisitionType": "OnInitialize",
+  "activeFlag": "custom_backgrounds_series_victory_fixture_a",
+  "blocksVanillaCounterpart": true,
+  "disablesVanillaCounterpart": true,
+  "spriteImportInfo": {
+    "PixelsPerUnit": 12
+  },
+  "victoryType": "BossDefeated"
+}
