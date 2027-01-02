@@ -6,7 +6,6 @@ using Blasphemous.ModdingAPI;
 using Framework.Managers;
 using Gameplay.UI;
 using Gameplay.UI.Others.MenuLogic;
-using HarmonyLib;
 using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
@@ -620,23 +619,14 @@ internal sealed class MainMenuBackgroundSeriesController : IBackgroundSeriesDisp
 
         try
         {
-            // UIController.loadWidget is the native regular-loading root used by ShowLoad.
-            System.Reflection.FieldInfo field = AccessTools.Field(typeof(UIController), "loadWidget");
-            GameObject root = field == null ? null : field.GetValue(ui) as GameObject;
-            if (root != null)
-            {
-                return root;
-            }
-        }
-        catch (Exception exception)
-        {
-            _diagnostics.Error($"Background series could not inspect the native loading root: {exception.Message}");
-        }
-
-        try
-        {
-            Transform nested = ui.transform.Find("Content/UI_LOADING");
-            return nested == null ? GameObject.Find("Game UI/Content/UI_LOADING") : nested.gameObject;
+            Transform root = LoadingScreenHierarchy.ResolveContainer(
+                path => ui.transform.Find(path),
+                path =>
+                {
+                    GameObject found = GameObject.Find(path);
+                    return found == null ? null : found.transform;
+                });
+            return root == null ? null : root.gameObject;
         }
         catch (Exception exception)
         {
@@ -1566,8 +1556,9 @@ internal sealed class MainMenuSeriesVisibilityWatcher : MonoBehaviour
 }
 
 /// <summary>
-/// Observes the native loading root. Concealing or destroying that hierarchy without a matching
-/// ShowLoad(false) call must release runtime ownership just as an explicit native hide does.
+/// Observes the enclosing loading-screen container. Concealing or destroying that hierarchy
+/// without a matching ShowLoad(false) call must release runtime ownership just as an explicit
+/// native hide does. It must not observe the native background layer, which presentation toggles.
 /// </summary>
 internal sealed class LoadingScreenLifetimeWatcher : MonoBehaviour
 {
