@@ -15,7 +15,8 @@ namespace Blasphemous.CustomBackgrounds.TestMod;
 /// </summary>
 internal sealed class MainMenuSeriesObserver
 {
-    private const float SteadyCaptureDelaySeconds = 0.75f;
+    private const float VictorySteadyCaptureDelaySeconds = 0.75f;
+    private const float DeathSteadyCaptureDelaySeconds = 2.5f;
     private string? _lastAvailability;
     private string? _lastLoadingAvailability;
     private string? _lastState;
@@ -193,15 +194,18 @@ internal sealed class MainMenuSeriesObserver
             return;
         }
 
+        float delaySeconds = string.Equals(screen, "death", StringComparison.Ordinal)
+            ? DeathSteadyCaptureDelaySeconds
+            : VictorySteadyCaptureDelaySeconds;
         PendingScreenCapture request = new()
         {
             Screen = screen,
             Selection = selection,
-            DueAt = Time.realtimeSinceStartup + SteadyCaptureDelaySeconds,
+            DueAt = Time.realtimeSinceStartup + delaySeconds,
         };
         pendingCapture = request;
         ModLog.Info("[SERIES_CAPTURE] steady scheduled screen=" + screen
-            + " delaySeconds=" + SteadyCaptureDelaySeconds + " " + selection);
+            + " delaySeconds=" + delaySeconds + " " + selection);
     }
 
     private void CapturePendingScreenFrame(
